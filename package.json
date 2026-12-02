@@ -1,0 +1,28 @@
+{
+  "name": "ai-trading-strategy-lab",
+  "version": "1.0.0",
+  "description": "AI Trading Strategy Lab — Phase 1 (Demo Mode). A portfolio-quality, no-build web app that fetches real historical market data, runs a visible multi-agent research/backtest pipeline, and simulates demo trade execution with real server-side risk controls.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "keywords": [
+    "trading",
+    "backtesting",
+    "agents",
+    "demo",
+    "express"
+  ],
+  "author": "Zachary",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "multer": "^2.5.0",
+    "pdf-parse": "^1.1.1"
+  }
+}
