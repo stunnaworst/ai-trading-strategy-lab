@@ -1,0 +1,349 @@
+// =============================================================================
+//  db.js — Durable SQLite persistence layer (Phase 1 hardening / M2).
+//
+//  WHY SQLite via the BUILT-IN `node:sqlite` module:
+//    - Zero native build step and zero extra npm dependency — it ships inside
+//      Node (stable API surface in Node 22.5+, used here on Node 24). That keeps
+//      the project "no-build" and trivially `npm install && npm start`.
+//    - Synchronous API (DatabaseSync) → simple, linear, easy-to-read code with
+//      no callback/promise juggling, matching the rest of this codebase.
+//    - A single self-contained file on disk (server/data/lab.db) that survives
+//      process/systemd restarts. No server to run, nothing to configure.
+//
+//  This module is the ONLY place that talks to SQLite. Everything else
+//  (store.js, audit.js) calls the small object-level helpers exported here, so
+//  the SQL schema lives in exactly one spot and is easy for a solo dev to read.
+//
+//  APPEND-ONLY AUDIT: there is deliberately NO update/delete helper for the
+//  audit_log table anywhere in this module. See audit.js.
+// =============================================================================
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DATA_DIR } from '../config.js';
+
+// The database file lives under the project (git-ignored runtime state).
+// LAB_DB_PATH can override it (handy for tests / throwaway DBs); defaults to
+// server/data/lab.db for normal local + deployed runs.
+export const DB_PATH = process.env.LAB_DB_PATH || path.join(DATA_DIR, 'lab.db');
+
+// Make sure the data directory exists before opening the file.
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// Open (or create) the database. `DatabaseSync` opens synchronously.
+export const db = new DatabaseSync(DB_PATH);
+
+// WAL mode = better durability + lets reads happen during writes. It creates
+// lab.db-wal / lab.db-shm sidecar files (git-ignored). synchronous=NORMAL is
+// the recommended, durable-enough + fast pairing with WAL.
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA synchronous = NORMAL;');
+
+// ---------------------------------------------------------------------------
+//  Schema — idempotent CREATE TABLE IF NOT EXISTS migrations (run every boot).
+// ---------------------------------------------------------------------------
+db.exec(`
+  -- audit_log: STRICTLY APPEND-ONLY. Every meaningful event (data pull, signal,
+  -- vote, order, approval, kill, deploy, system) is inserted here and NEVER
+  -- updated or deleted. 'id' is assigned by SQLite so ids are durable & unique.
+  CREATE TABLE IF NOT EXISTS audit_log (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts       TEXT    NOT NULL,              -- ISO timestamp
+    category TEXT    NOT NULL,              -- event type: data/vote/order/approval/risk/kill/deploy/system
+    actor    TEXT    NOT NULL DEFAULT 'system',
+    message  TEXT    NOT NULL,              -- human-readable summary
+    payload  TEXT                           -- JSON string of structured details (nullable)
+  );
+
+  -- deployments: APPROVED strategy deployments (one per approved strategy run).
+  CREATE TABLE IF NOT EXISTS deployments (
+    id            TEXT PRIMARY KEY,         -- e.g. 'dep_7'
+    strategy_id   TEXT NOT NULL,
+    strategy_name TEXT,
+    symbol        TEXT,
+    data_source   TEXT,                     -- yahoo / binance / synthetic
+    approved_by   TEXT,
+    approved_at   TEXT,                     -- ISO timestamp
+    status        TEXT                      -- live-demo / blocked / closed
+  );
+
+  -- positions: DEMO positions incl. ATR-derived stop/take-profit, size & pnl.
+  -- deployment_id is a logical link to deployments.id (not FK-enforced to keep
+  -- insert ordering simple).
+  CREATE TABLE IF NOT EXISTS positions (
+    id            TEXT PRIMARY KEY,         -- e.g. 'pos_8'
+    deployment_id TEXT,
+    symbol        TEXT,
+    strategy_name TEXT,
+    side          TEXT,                     -- 'long' | 'short'
+    qty           REAL,
+    entry         REAL,
+    stop          REAL,                     -- ATR-based stop-loss
+    take_profit   REAL,                     -- ATR-based take-profit
+    risk_amount   REAL,
+    notional      REAL,
+    status        TEXT,                     -- 'open' | 'closed'
+    opened_at     TEXT,
+    exit          REAL,
+    pnl           REAL,                     -- realized PnL once closed
+    closed_at     TEXT,
+    close_reason  TEXT,                     -- stop-loss / take-profit / kill-switch / manual
+    demo          INTEGER DEFAULT 1         -- always 1 in Phase 1 (clearly simulated)
+  );
+
+  -- approvals: explicit approve/reject decisions at the Approval Gate. This is
+  -- in addition to the audit_log entry, giving a clean decision ledger.
+  CREATE TABLE IF NOT EXISTS approvals (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          TEXT NOT NULL,              -- ISO timestamp
+    strategy_id TEXT NOT NULL,
+    decision    TEXT NOT NULL,              -- 'approved' | 'rejected'
+    actor       TEXT,
+    summary     TEXT                        -- short human/JSON summary of the decision
+  );
+
+  -- risk_state: a SINGLE-ROW (id=1) snapshot of the live risk engine so the
+  -- kill switch / daily-loss halt / equity survive restarts.
+  CREATE TABLE IF NOT EXISTS risk_state (
+    id                  INTEGER PRIMARY KEY CHECK (id = 1),
+    equity              REAL,
+    start_of_day_equity REAL,
+    realized_pnl_today  REAL,
+    halted              INTEGER,            -- 0/1
+    halt_reason         TEXT,
+    kill_switch         INTEGER,            -- 0/1
+    agents_enabled      INTEGER             -- 0/1
+  );
+
+  -- meta: tiny key/value table for durable counters (e.g. the nextId sequence).
+  CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+  );
+`);
+
+// ---------------------------------------------------------------------------
+//  Prepared statements (compiled once, reused — fast and safe from injection).
+// ---------------------------------------------------------------------------
+const stmtInsertAudit = db.prepare(
+  `INSERT INTO audit_log (ts, category, actor, message, payload) VALUES (?, ?, ?, ?, ?)`,
+);
+const stmtSelectAuditAsc = db.prepare(`SELECT * FROM audit_log ORDER BY id ASC`);
+const stmtSelectAuditDesc = db.prepare(`SELECT * FROM audit_log ORDER BY id DESC`);
+
+const stmtUpsertDeployment = db.prepare(`
+  INSERT INTO deployments
+    (id, strategy_id, strategy_name, symbol, data_source, approved_by, approved_at, status)
+  VALUES (@id, @strategy_id, @strategy_name, @symbol, @data_source, @approved_by, @approved_at, @status)
+  ON CONFLICT(id) DO UPDATE SET
+    strategy_id=excluded.strategy_id, strategy_name=excluded.strategy_name,
+    symbol=excluded.symbol, data_source=excluded.data_source,
+    approved_by=excluded.approved_by, approved_at=excluded.approved_at, status=excluded.status
+`);
+const stmtSelectDeployments = db.prepare(`SELECT * FROM deployments ORDER BY rowid ASC`);
+
+const stmtUpsertPosition = db.prepare(`
+  INSERT INTO positions
+    (id, deployment_id, symbol, strategy_name, side, qty, entry, stop, take_profit,
+     risk_amount, notional, status, opened_at, exit, pnl, closed_at, close_reason, demo)
+  VALUES
+    (@id, @deployment_id, @symbol, @strategy_name, @side, @qty, @entry, @stop, @take_profit,
+     @risk_amount, @notional, @status, @opened_at, @exit, @pnl, @closed_at, @close_reason, @demo)
+  ON CONFLICT(id) DO UPDATE SET
+    deployment_id=excluded.deployment_id, symbol=excluded.symbol,
+    strategy_name=excluded.strategy_name, side=excluded.side, qty=excluded.qty,
+    entry=excluded.entry, stop=excluded.stop, take_profit=excluded.take_profit,
+    risk_amount=excluded.risk_amount, notional=excluded.notional, status=excluded.status,
+    opened_at=excluded.opened_at, exit=excluded.exit, pnl=excluded.pnl,
+    closed_at=excluded.closed_at, close_reason=excluded.close_reason, demo=excluded.demo
+`);
+const stmtSelectPositions = db.prepare(`SELECT * FROM positions ORDER BY rowid ASC`);
+
+const stmtInsertApproval = db.prepare(
+  `INSERT INTO approvals (ts, strategy_id, decision, actor, summary) VALUES (?, ?, ?, ?, ?)`,
+);
+
+const stmtUpsertRisk = db.prepare(`
+  INSERT INTO risk_state
+    (id, equity, start_of_day_equity, realized_pnl_today, halted, halt_reason, kill_switch, agents_enabled)
+  VALUES (1, @equity, @start_of_day_equity, @realized_pnl_today, @halted, @halt_reason, @kill_switch, @agents_enabled)
+  ON CONFLICT(id) DO UPDATE SET
+    equity=excluded.equity, start_of_day_equity=excluded.start_of_day_equity,
+    realized_pnl_today=excluded.realized_pnl_today, halted=excluded.halted,
+    halt_reason=excluded.halt_reason, kill_switch=excluded.kill_switch,
+    agents_enabled=excluded.agents_enabled
+`);
+const stmtSelectRisk = db.prepare(`SELECT * FROM risk_state WHERE id = 1`);
+
+const stmtGetMeta = db.prepare(`SELECT value FROM meta WHERE key = ?`);
+const stmtSetMeta = db.prepare(
+  `INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+);
+
+// ---------------------------------------------------------------------------
+//  AUDIT (append-only). No update/delete helpers exist by design.
+// ---------------------------------------------------------------------------
+
+/** Insert one audit row. Returns the DB-assigned integer id. */
+export function insertAudit({ ts, type, actor = 'system', message, meta = {} }) {
+  const payload = meta == null ? null : JSON.stringify(meta);
+  const res = stmtInsertAudit.run(ts, type, actor, message, payload);
+  return Number(res.lastInsertRowid);
+}
+
+/** Read the audit log, mapping DB rows back to the in-app entry shape. */
+export function selectAudit(newestFirst = false) {
+  const rows = (newestFirst ? stmtSelectAuditDesc : stmtSelectAuditAsc).all();
+  return rows.map((r) => ({
+    id: r.id,
+    ts: r.ts,
+    type: r.category,                 // API uses 'type'; column is 'category'
+    actor: r.actor,
+    message: r.message,
+    meta: r.payload ? safeParse(r.payload) : {},
+  }));
+}
+
+// ---------------------------------------------------------------------------
+//  DEPLOYMENTS
+// ---------------------------------------------------------------------------
+
+/** Insert or update a deployment (keyed by its string id). */
+export function saveDeployment(d) {
+  stmtUpsertDeployment.run({
+    id: d.id,
+    strategy_id: d.strategyId,
+    strategy_name: d.strategyName ?? null,
+    symbol: d.symbol ?? null,
+    data_source: d.dataSource ?? null,
+    approved_by: d.approvedBy ?? null,
+    approved_at: d.approvedAt ?? null,
+    status: d.status ?? null,
+  });
+}
+
+/** Load all deployments as in-app objects (camelCase). */
+export function loadDeployments() {
+  return stmtSelectDeployments.all().map((r) => ({
+    id: r.id,
+    strategyId: r.strategy_id,
+    strategyName: r.strategy_name,
+    symbol: r.symbol,
+    dataSource: r.data_source,
+    approvedBy: r.approved_by,
+    approvedAt: r.approved_at,
+    status: r.status,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+//  POSITIONS
+// ---------------------------------------------------------------------------
+
+/** Insert or update a position (keyed by its string id). */
+export function savePosition(p) {
+  stmtUpsertPosition.run({
+    id: p.id,
+    deployment_id: p.deploymentId ?? null,
+    symbol: p.symbol ?? null,
+    strategy_name: p.strategyName ?? null,
+    side: p.side ?? null,
+    qty: num(p.qty),
+    entry: num(p.entry),
+    stop: num(p.stop),
+    take_profit: num(p.takeProfit),
+    risk_amount: num(p.riskAmount),
+    notional: num(p.notional),
+    status: p.status ?? null,
+    opened_at: p.openedAt ?? null,
+    exit: num(p.exit),
+    pnl: num(p.pnl),
+    closed_at: p.closedAt ?? null,
+    close_reason: p.closeReason ?? null,
+    demo: p.demo === false ? 0 : 1,
+  });
+}
+
+/** Load all positions as in-app objects (camelCase). */
+export function loadPositions() {
+  return stmtSelectPositions.all().map((r) => ({
+    id: r.id,
+    deploymentId: r.deployment_id,
+    symbol: r.symbol,
+    strategyName: r.strategy_name,
+    side: r.side,
+    qty: r.qty,
+    entry: r.entry,
+    stop: r.stop,
+    takeProfit: r.take_profit,
+    riskAmount: r.risk_amount,
+    notional: r.notional,
+    status: r.status,
+    openedAt: r.opened_at,
+    exit: r.exit ?? undefined,
+    pnl: r.pnl,
+    closedAt: r.closed_at ?? undefined,
+    closeReason: r.close_reason ?? undefined,
+    demo: r.demo === 1,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+//  APPROVALS (decision ledger)
+// ---------------------------------------------------------------------------
+
+/** Append an approve/reject decision record. */
+export function insertApproval({ ts, strategyId, decision, actor = 'user', summary = '' }) {
+  stmtInsertApproval.run(ts, strategyId, decision, actor, summary);
+}
+
+// ---------------------------------------------------------------------------
+//  RISK STATE (single row)
+// ---------------------------------------------------------------------------
+
+/** Persist the current risk snapshot (upserts the single id=1 row). */
+export function saveRiskState(r) {
+  stmtUpsertRisk.run({
+    equity: num(r.equity),
+    start_of_day_equity: num(r.startOfDayEquity),
+    realized_pnl_today: num(r.realizedPnlToday),
+    halted: r.halted ? 1 : 0,
+    halt_reason: r.haltReason ?? null,
+    kill_switch: r.killSwitch ? 1 : 0,
+    agents_enabled: r.agentsEnabled ? 1 : 0,
+  });
+}
+
+/** Load the risk snapshot, or null if none has been saved yet. */
+export function loadRiskState() {
+  const r = stmtSelectRisk.get();
+  if (!r) return null;
+  return {
+    equity: r.equity,
+    startOfDayEquity: r.start_of_day_equity,
+    realizedPnlToday: r.realized_pnl_today,
+    halted: r.halted === 1,
+    haltReason: r.halt_reason,
+    killSwitch: r.kill_switch === 1,
+    agentsEnabled: r.agents_enabled === 1,
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  META (durable key/value)
+// ---------------------------------------------------------------------------
+export function getMeta(key) {
+  const row = stmtGetMeta.get(key);
+  return row ? row.value : null;
+}
+export function setMeta(key, value) {
+  stmtSetMeta.run(key, String(value));
+}
+
+// ---- tiny internal helpers -------------------------------------------------
+function num(v) {
+  return v == null || Number.isNaN(v) ? null : Number(v);
+}
+function safeParse(s) {
+  try { return JSON.parse(s); } catch { return {}; }
+}
