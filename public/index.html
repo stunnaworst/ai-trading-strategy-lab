@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Trading Strategy Lab — Phase 1 (Demo)</title>
+  <meta name="description" content="A portfolio-quality demo: real market data, a visible multi-agent research/backtest pipeline, and simulated demo trading with real risk controls." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>" />
+</head>
+<body>
+  <!-- ================= Skip link (accessibility) ================= -->
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <!-- ================= Top honesty banner ================= -->
+  <div class="disclaimer-bar" role="note">
+    <strong>Not financial advice.</strong> Educational demo. Backtests are hypothetical and <em>not</em> guaranteed returns. All trading here is <span class="tag tag-demo">DEMO</span> (simulated).
+  </div>
+
+  <!-- ================= Header ================= -->
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">🧠</span>
+      <div>
+        <h1>AI Trading Strategy Lab</h1>
+        <p class="subtitle">Phase 1 · Demo Mode · no API keys required</p>
+      </div>
+    </div>
+
+    <!-- Mode selector (UI scaffolding only in Phase 1) -->
+    <div class="mode-selector" role="group" aria-label="Operating mode">
+      <button class="mode-btn is-active" data-mode="demo" aria-pressed="true">
+        DEMO <span class="mode-sub">working now</span>
+      </button>
+      <button class="mode-btn is-disabled" data-mode="paper" disabled aria-disabled="true" title="Connect keys in Phase 2">
+        PAPER / TESTNET <span class="mode-sub">Phase 2 🔒</span>
+      </button>
+      <button class="mode-btn is-disabled" data-mode="live" disabled aria-disabled="true" title="Unlocks after checklist in Phase 3">
+        LIVE <span class="mode-sub">Phase 3 🔒</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ================= Control bar ================= -->
+    <section class="panel control-bar" aria-label="Run controls">
+      <div class="control-group">
+        <label for="symbol">Instrument</label>
+        <select id="symbol" aria-label="Choose instrument"></select>
+      </div>
+      <div class="control-group">
+        <label for="timeframe">Timeframe</label>
+        <select id="timeframe" aria-label="Choose timeframe">
+          <option value="daily">Daily</option>
+          <option value="hourly">Hourly</option>
+        </select>
+      </div>
+      <div class="control-group grow">
+        <span class="label-static">Data source</span>
+        <span id="data-badge" class="badge badge-neutral" aria-live="polite">—</span>
+      </div>
+      <button id="run-btn" class="btn btn-primary">▶ Run AI Pipeline</button>
+    </section>
+
+    <!-- ================= Research input ================= -->
+    <section class="panel" aria-label="Research input">
+      <h2 class="panel-title">🔬 Research input <span class="hint">(optional — feeds the Research agent)</span></h2>
+      <div class="research-input">
+        <div class="research-row">
+          <input type="url" id="research-url" placeholder="Paste an arXiv or SSRN link (e.g. https://arxiv.org/abs/XXXX.XXXXX)" />
+          <button id="research-link-btn" class="btn">Analyze link</button>
+        </div>
+        <div class="research-row">
+          <label class="file-label" for="research-file">📎 Upload PDF
+            <input type="file" id="research-file" accept="application/pdf" />
+          </label>
+          <button id="research-clear-btn" class="btn btn-ghost">Use built-in sample</button>
+        </div>
+        <p id="research-status" class="research-status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <!-- ================= Pipeline ================= -->
+    <section class="panel" aria-label="AI pipeline">
+      <h2 class="panel-title">⚙️ Live pipeline</h2>
+      <div id="pipeline" class="pipeline"></div>
+    </section>
+
+    <!-- ================= Dashboard grid ================= -->
+    <div class="dashboard">
+      <!-- Consensus + votes -->
+      <section class="panel span-4" aria-label="Agent consensus">
+        <h2 class="panel-title">🗳️ Agent votes &amp; consensus</h2>
+        <div id="consensus" class="consensus"></div>
+        <div id="votes" class="votes"></div>
+      </section>
+
+      <!-- Charts -->
+      <section class="panel span-8" aria-label="Charts">
+        <h2 class="panel-title">📊 Price &amp; equity curve
+          <span class="legend-inline">
+            <span class="tag tag-backtest">BACKTEST</span> hypothetical ·
+            <span class="tag tag-demo">DEMO</span> simulated live
+          </span>
+        </h2>
+        <div class="chart-wrap"><canvas id="price-chart" height="150" aria-label="Price chart"></canvas></div>
+        <div class="chart-controls">
+          <label for="equity-strategy" class="label-static">Equity curve:</label>
+          <select id="equity-strategy" aria-label="Choose strategy equity curve"></select>
+        </div>
+        <div class="chart-wrap"><canvas id="equity-chart" height="150" aria-label="Equity curve chart"></canvas></div>
+      </section>
+
+      <!-- Strategy cards -->
+      <section class="panel span-12" aria-label="Strategies">
+        <h2 class="panel-title">🧪 Strategy cards <span class="hint">(ranked; backtested results clearly separated from DEMO)</span></h2>
+        <div id="strategies" class="strategy-grid"></div>
+      </section>
+
+      <!-- Agent cards -->
+      <section class="panel span-12" aria-label="Agents">
+        <h2 class="panel-title">🤖 The 9 agents <span class="hint">(inputs → reasoning → outputs)</span></h2>
+        <div id="agents" class="agent-grid"></div>
+      </section>
+
+      <!-- Research map -->
+      <section class="panel span-6" aria-label="Research map">
+        <h2 class="panel-title">🕸️ Research map</h2>
+        <p class="hint">How research links to the strategies it inspired, and the instrument they trade.</p>
+        <div id="research-map" class="research-map"></div>
+      </section>
+
+      <!-- Live positions + risk -->
+      <section class="panel span-6" aria-label="Demo positions and risk">
+        <h2 class="panel-title">🚦 Live positions <span class="tag tag-demo">DEMO</span></h2>
+        <div id="risk-panel" class="risk-panel"></div>
+        <div class="positions-wrap">
+          <table class="positions-table" id="positions-table">
+            <thead>
+              <tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>TP</th><th>Last</th><th>PnL</th><th>Status</th></tr>
+            </thead>
+            <tbody><tr><td colspan="9" class="empty">No demo positions yet. Approve a strategy to deploy.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="risk-actions">
+          <button id="kill-btn" class="btn btn-danger">⛔ KILL SWITCH</button>
+          <button id="reset-risk-btn" class="btn btn-ghost">Re-arm</button>
+          <span class="hint">Cancels all demo orders &amp; halts agents.</span>
+        </div>
+      </section>
+
+      <!-- How the AI decided -->
+      <section class="panel span-6" aria-label="How the AI decided">
+        <h2 class="panel-title">🧩 How the AI decided</h2>
+        <div id="how-decided" class="how-decided">
+          <p class="empty">Run the pipeline to see the input → reasoning → output chain.</p>
+        </div>
+      </section>
+
+      <!-- Audit trail -->
+      <section class="panel span-6" aria-label="Audit trail">
+        <h2 class="panel-title">📜 Audit trail <span class="hint">(append-only)</span>
+          <button id="audit-refresh" class="btn btn-ghost btn-sm">↻</button>
+        </h2>
+        <div id="audit" class="audit-trail"></div>
+      </section>
+
+      <!-- Modes explainer -->
+      <section class="panel span-12" aria-label="Modes explainer">
+        <h2 class="panel-title">🔐 Modes &amp; what each will require</h2>
+        <div id="modes-explainer" class="modes-explainer"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ================= Approval Gate modal ================= -->
+  <div id="gate-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="gate-title" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card" role="document">
+      <h2 id="gate-title">Approval Gate</h2>
+      <p class="hint">No strategy deploys — even to DEMO — without your explicit approval. Review the summary, risk checks, and agent votes below.</p>
+      <div id="gate-body" class="gate-body"></div>
+      <div class="modal-actions">
+        <button id="gate-reject" class="btn btn-ghost">Reject</button>
+        <button id="gate-approve" class="btn btn-primary">✓ Approve &amp; deploy to DEMO</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= Footer ================= -->
+  <footer class="app-footer">
+    <p><strong>AI Trading Strategy Lab</strong> — Phase 1 (Demo). Built with Node.js + Express and vanilla JS (no build step).</p>
+    <p class="muted">Not financial advice. Data may be <span class="tag tag-synthetic">SYNTHETIC</span> if a live source is unavailable. Backtests are hypothetical. Demo trading is simulated and places no real orders.</p>
+  </footer>
+
+  <!-- Chart.js vendored locally (no CDN dependency at runtime). -->
+  <script src="/vendor/chart.umd.min.js"></script>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
