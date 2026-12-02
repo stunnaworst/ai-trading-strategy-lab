@@ -1,0 +1,21 @@
+[Unit]
+# AI Trading Strategy Lab — Phase 1 (Demo Mode) Node/Express server.
+Description=AI Trading Strategy Lab (Phase 1 Demo) Node server
+After=network-online.target
+Wants=network-online.target
+# /home/ubuntu mounts late at boot (nofail) — never start before the project files exist.
+RequiresMountsFor=/home/ubuntu
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ai-trading-strategy-lab
+# Absolute path: systemd units inherit none of the login shell's PATH.
+# The app binds 127.0.0.1:4178 (see server/config.js); nginx reverse-proxies it.
+ExecStart=/usr/bin/node server/index.js
+Environment=NODE_ENV=production
+Environment=PORT=4178
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
