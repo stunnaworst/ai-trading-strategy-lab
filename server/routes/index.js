@@ -1,0 +1,21 @@
+// =============================================================================
+//  routes/index.js — Mounts all API routers under /api.
+// =============================================================================
+import { Router } from 'express';
+import { dataRouter } from './data.js';
+import { pipelineRouter } from './pipeline.js';
+import { researchRouter } from './research.js';
+import { tradingRouter } from './trading.js';
+import { riskRouter } from './risk.js';
+import { auditRouter } from './audit.js';
+
+export const apiRouter = Router();
+
+apiRouter.get('/health', (_req, res) => res.json({ ok: true, phase: 1, mode: 'demo' }));
+
+apiRouter.use('/', dataRouter);              // /api/universe, /api/ohlcv
+apiRouter.use('/pipeline', pipelineRouter);  // /api/pipeline/*
+apiRouter.use('/research', researchRouter);  // /api/research/*
+apiRouter.use('/trading', tradingRouter);    // /api/trading/*
+apiRouter.use('/risk', riskRouter);          // /api/risk/*
+apiRouter.use('/audit', auditRouter);        // /api/audit
