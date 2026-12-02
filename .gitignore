@@ -11,6 +11,14 @@ node_modules/
 server/data/cache/
 server/data/uploads/
 
+# SQLite database (durable runtime state) + WAL/SHM sidecar files
+server/data/lab.db
+server/data/lab.db-wal
+server/data/lab.db-shm
+server/data/*.db
+server/data/*.db-wal
+server/data/*.db-shm
+
 # Logs
 *.log
 npm-debug.log*
