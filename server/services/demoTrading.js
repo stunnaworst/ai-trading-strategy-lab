@@ -7,7 +7,7 @@
 //  to market and closes them when a stop/take-profit is hit. Everything is
 //  labelled DEMO and flows through the same risk controls as real trading would.
 // =============================================================================
-import { state, nextId } from '../store/store.js';
+import { state, nextId, persistDeployment } from '../store/store.js';
 import { audit } from '../store/audit.js';
 import {
   openDemoPosition, closeDemoPosition, markToMarket, canTrade, enforceDailyLossLimit,
@@ -45,6 +45,7 @@ export function deployStrategy({ strategyId, approvedBy = 'user' }) {
     status: 'live-demo',
   };
   state.deployments.push(deployment);
+  persistDeployment(deployment); // durable: survives restart
   lastPrices.set(run.symbol, entryPrice);
 
   const opened = openDemoPosition({
@@ -56,6 +57,7 @@ export function deployStrategy({ strategyId, approvedBy = 'user' }) {
   });
   if (!opened.ok) {
     deployment.status = 'blocked';
+    persistDeployment(deployment); // durable: reflect blocked status
     return { ok: false, error: opened.error, deployment };
   }
 

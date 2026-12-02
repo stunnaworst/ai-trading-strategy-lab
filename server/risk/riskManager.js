@@ -14,7 +14,7 @@
 //  marked TODO stubs — NOT implemented.
 // =============================================================================
 import { config } from '../config.js';
-import { state, nextId, resetDailyRisk } from '../store/store.js';
+import { state, nextId, resetDailyRisk, persistPosition, persistRisk } from '../store/store.js';
 import { audit } from '../store/audit.js';
 import { notifyStub } from './alertsStub.js';
 
@@ -99,6 +99,7 @@ export function openDemoPosition({ deploymentId, symbol, entryPrice, atrValue, s
     demo: true,
   };
   state.positions.push(position);
+  persistPosition(position); // durable: survives restart
   audit('order', `DEMO BUY ${symbol} qty=${sizing.qty} @ ${position.entry} (stop ${sizing.stop}, TP ${sizing.takeProfit})`,
     { ...sizing, symbol }, 'risk');
   notifyStub('position_opened', position); // Phase 2/3 alert stub (no-op)
@@ -118,6 +119,8 @@ export function closeDemoPosition(positionId, exitPrice, reason = 'manual') {
 
   state.risk.equity += pnl;
   state.risk.realizedPnlToday += pnl;
+  persistPosition(pos);  // durable: closed state + realized PnL
+  persistRisk();         // durable: updated equity
   audit('order', `DEMO CLOSE ${pos.symbol} @ ${pos.exit} PnL=${pos.pnl} (${reason})`,
     { positionId, pnl: pos.pnl, reason }, 'risk');
   notifyStub('position_closed', pos);
@@ -133,6 +136,7 @@ export function enforceDailyLossLimit() {
   if (!r.halted && dailyPct <= -config.risk.dailyLossLimitPct) {
     r.halted = true;
     r.haltReason = 'daily-loss-limit';
+    persistRisk(); // durable: halt survives restart
     audit('risk', `DAILY LOSS LIMIT HIT (${(dailyPct * 100).toFixed(2)}%). Demo trading HALTED.`,
       { dailyPct: +(dailyPct * 100).toFixed(2) }, 'risk');
     notifyStub('daily_loss_limit', { dailyPct });
@@ -150,11 +154,13 @@ export function killSwitch(actor = 'user') {
     p.pnl = 0;
     p.closedAt = new Date().toISOString();
     p.closeReason = 'kill-switch';
+    persistPosition(p); // durable: each cancelled position
   }
   state.risk.killSwitch = true;
   state.risk.halted = true;
   state.risk.haltReason = 'kill-switch';
   state.risk.agentsEnabled = false;
+  persistRisk(); // durable: kill-switch halt survives restart
   audit('kill', `KILL SWITCH engaged — ${open.length} open demo position(s) cancelled, all agents halted.`,
     { closed: open.length }, actor);
   notifyStub('kill_switch', { closed: open.length });

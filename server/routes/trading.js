@@ -8,6 +8,7 @@
 import { Router } from 'express';
 import { state } from '../store/store.js';
 import { audit } from '../store/audit.js';
+import { insertApproval } from '../store/db.js';
 import { riskState } from '../risk/riskManager.js';
 import { deployStrategy, tick, listDeployments } from '../services/demoTrading.js';
 
@@ -48,6 +49,8 @@ tradingRouter.post('/approve', (req, res) => {
   const strategyId = String(req.body?.strategyId || '');
   const approvedBy = String(req.body?.approvedBy || 'user');
   audit('approval', `APPROVED deployment of "${strategyId}"`, { strategyId }, approvedBy);
+  // Durable decision ledger (in addition to the append-only audit entry above).
+  insertApproval({ ts: new Date().toISOString(), strategyId, decision: 'approved', actor: approvedBy, summary: `Approved "${strategyId}"` });
   const result = deployStrategy({ strategyId, approvedBy });
   if (!result.ok) return res.status(400).json(result);
   res.json(result);
@@ -58,6 +61,8 @@ tradingRouter.post('/reject', (req, res) => {
   const strategyId = String(req.body?.strategyId || '');
   const reason = String(req.body?.reason || 'no reason given');
   audit('approval', `REJECTED deployment of "${strategyId}" (${reason})`, { strategyId, reason }, 'user');
+  // Durable decision ledger.
+  insertApproval({ ts: new Date().toISOString(), strategyId, decision: 'rejected', actor: 'user', summary: reason });
   res.json({ ok: true });
 });
 
