@@ -1,0 +1,331 @@
+# AI Trading Strategy Lab — Phase 1 (Demo Mode)
+
+A polished, portfolio-quality web app that fetches **real** historical market data, runs a
+**visible multi-agent research → backtest → ranking pipeline**, and simulates **demo trade
+execution** with **real server-side risk controls**. No API keys. No build step. It works the
+moment you open it.
+
+> ⚠️ **Not financial advice.** Everything here is for research and education. Backtests are
+> hypothetical and are **not** a guarantee of future returns. Demo trades use simulated money.
+
+This is **Phase 1 of 3**. Phase 1 is complete and self-contained. Phases 2 (paper/testnet) and
+3 (live) are **intentionally not implemented** — the UI shows clearly-disabled scaffolding for
+them, and this README documents exactly what they will require.
+
+---
+
+## Table of contents
+- [Stack](#stack)
+- [Run locally](#run-locally)
+- [Architecture](#architecture)
+- [Project structure](#project-structure)
+- [Phase 1 feature map](#phase-1-feature-map)
+- [Honesty labels](#honesty-labels)
+- [Risk controls (enforced server-side)](#risk-controls-enforced-server-side)
+- [Modes](#modes)
+- [Security](#security)
+- [API reference](#api-reference)
+- [What Phase 1 does NOT yet do](#what-phase-1-does-not-yet-do)
+- [Roadmap: Phase 2 & 3](#roadmap-phase-2--3)
+- [Deployment](#deployment)
+
+---
+
+## Stack
+
+Deliberately simple, readable, and **no-build** so a solo HTML/CSS/JS developer can read and
+extend every line.
+
+- **Backend:** Node.js + Express. Modular ESM (no TypeScript, no bundler).
+- **Frontend:** Vanilla JavaScript with native ES modules (`<script type="module">`) + plain CSS
+  using custom properties for the design system. **No framework, no build step.**
+- **Charts:** [Chart.js](https://www.chartjs.org/) 4.x, **vendored locally** into
+  `public/vendor/chart.umd.min.js` (no CDN dependency at runtime).
+- **Research map:** hand-written **SVG** force-ish layout (`public/js/researchMap.js`) — chosen
+  over a heavyweight graph library so it stays editable.
+
+Everything runs with `npm install && npm start`.
+
+---
+
+## Run locally
+
+Requires Node.js **18+** (developed and verified on Node 24).
+
+```bash
+npm install
+npm start
+# then open http://localhost:4178
+```
+
+Dev mode with auto-restart on file changes:
+
+```bash
+npm run dev
+```
+
+The server binds **127.0.0.1:4178** by default. Override with `PORT=xxxx npm start`.
+
+No configuration or API keys are needed. On first run it fetches real historical data from
+public endpoints (see below); if a provider is unreachable it transparently falls back to
+**clearly-labelled synthetic data** so the pipeline always completes.
+
+### Data sources (no keys)
+- **Stocks/ETFs** (AAPL, SPY, TSLA, MSFT): Yahoo Finance public chart endpoint.
+- **Crypto** (BTCUSDT, ETHUSDT): Binance public klines via `data-api.binance.vision`
+  (the main `api.binance.com` is geo-blocked in many regions, so the data mirror is used).
+- **Fallback:** deterministic synthetic OHLCV, always badged `SYNTHETIC` in the UI.
+
+---
+
+## Architecture
+
+```
+Browser (vanilla ES modules)
+   │  fetch() + EventSource (SSE)
+   ▼
+Express server (server/index.js)
+   ├── routes/      HTTP + SSE endpoints
+   ├── services/    data, indicators, strategies, backtest, pipeline, sentiment, research
+   ├── agents/      9 named agents that each contribute a stage + a vote
+   ├── risk/        server-side risk manager + Phase-2 alert stubs
+   └── store/       in-memory app state + append-only audit log
+```
+
+### The pipeline (8 visible stages, streamed live over SSE)
+
+When you click **Run Pipeline**, the server orchestrates nine agents and streams every log line
+to the browser via Server-Sent Events (`GET /api/pipeline/stream/:runId`):
+
+1. **Market Data Agent** — fetches OHLCV (real or synthetic, labelled).
+2. **Indicators Agent** — computes SMA, EMA, RSI, MACD, ATR, Bollinger, Donchian.
+3. **Regime Agent** — classifies trend/range/volatility regime.
+4. **Sentiment Agent** — lexicon-based demo sentiment score (illustrative).
+5. **Research Agent** — parses uploaded PDFs / arXiv / SSRN links into strategy ideas.
+6. **Strategy Generation Agent** — proposes parameterized strategies from 6 families.
+7. **Backtest Agent** — in-sample / out-of-sample split, fees + slippage, walk-forward,
+   parameter sensitivity.
+8. **Ranking Agent** — scores and ranks candidates by risk-adjusted metrics.
+9. **Execution Agent** — prepares the top candidate for the **approval gate** (does **not**
+   auto-deploy).
+
+Each agent also casts a **vote** (bullish / neutral / bearish with a confidence), and the UI
+shows the aggregate **consensus** and a per-agent "How the AI decided" explanation chain.
+
+### Approval gate (nothing deploys without you)
+
+Clicking **Deploy** never deploys directly. It opens a gate that first shows a **summary**, the
+**risk checks**, and the **agent votes**. Only after you click **Approve** does the demo
+strategy go live into simulated monitoring. **Every approval and every rejection is appended to
+the audit log** (timestamp, strategy, decision).
+
+---
+
+## Project structure
+
+```
+ai-trading-strategy-lab/
+├── package.json            # deps: express, multer, pdf-parse; scripts: start, dev
+├── .gitignore              # node_modules, .env, caches, uploads, logs
+├── .env.example            # documents future (Phase 2/3) keys — none used in Phase 1
+├── README.md
+├── deploy/                 # systemd unit + nginx vhost + install script (see Deployment)
+│   ├── ai-trading-lab.service
+│   ├── ai-trading-lab-demo.conf
+│   └── install.sh
+├── server/
+│   ├── index.js            # Express entry
+│   ├── config.js           # port/host, symbol universe, fees/slippage, risk defaults
+│   ├── routes/             # data, pipeline, research, trading, risk, audit, index
+│   ├── services/
+│   │   ├── dataService.js  # Yahoo + Binance + synthetic fallback
+│   │   ├── cache.js        # on-disk OHLCV cache
+│   │   ├── indicators.js   # SMA/EMA/RSI/MACD/ATR/Bollinger/Donchian
+│   │   ├── strategies.js   # 6 strategy families
+│   │   ├── backtest.js     # fees, slippage, IS/OOS, walk-forward, sensitivity
+│   │   ├── sentiment.js    # lexicon demo sentiment
+│   │   ├── research.js     # PDF + arXiv/SSRN parsing
+│   │   ├── pipeline.js     # 8-stage SSE orchestrator
+│   │   ├── demoTrading.js  # demo deploy + simulated price ticks
+│   │   └── secretsHelper.js# pattern for reading keys from process.env (unused in Phase 1)
+│   ├── agents/             # 9 agents + registry (index.js)
+│   ├── risk/
+│   │   ├── riskManager.js  # 2% sizing, ATR stops/TP, daily loss halt, kill switch
+│   │   └── alertsStub.js   # Phase-2 Telegram alert interface (no-op stub)
+│   └── store/
+│       ├── store.js        # in-memory state
+│       └── audit.js        # append-only audit log
+└── public/
+    ├── index.html
+    ├── css/styles.css      # dark design system, responsive, a11y, reduced-motion
+    ├── vendor/chart.umd.min.js
+    └── js/                 # api, pipeline, agents, strategies, charts, researchMap,
+                            # trading, audit, modes, main
+```
+
+---
+
+## Phase 1 feature map
+
+| Feature | Where | Status |
+|---|---|---|
+| Real historical data (stocks + crypto) | `services/dataService.js` | ✅ Working |
+| Labelled synthetic fallback | `services/dataService.js` | ✅ Working |
+| 7 technical indicators | `services/indicators.js` | ✅ Working |
+| 6 strategy families | `services/strategies.js` | ✅ Working |
+| Backtest w/ fees, slippage, IS/OOS, walk-forward, sensitivity | `services/backtest.js` | ✅ Working |
+| 9-agent pipeline, streamed live (SSE) | `services/pipeline.js`, `agents/` | ✅ Working |
+| Agent votes + consensus + decision chains | `agents/index.js`, `public/js/agents.js` | ✅ Working |
+| Research ingestion (PDF / arXiv / SSRN) | `services/research.js` | ✅ Working |
+| Custom SVG research map | `public/js/researchMap.js` | ✅ Working |
+| Approval gate (summary + risk + votes → approve/reject) | `routes/trading.js`, `public/js/trading.js` | ✅ Working |
+| Demo trade execution + live PnL ticks | `services/demoTrading.js` | ✅ Working |
+| Server-side risk controls (see below) | `risk/riskManager.js` | ✅ Working |
+| Append-only audit log | `store/audit.js` | ✅ Working |
+| Mode selector (DEMO active; PAPER/LIVE disabled) | `public/js/modes.js` | ✅ UI scaffold |
+| Charts (price + equity curve) | `public/js/charts.js` | ✅ Working |
+
+---
+
+## Honesty labels
+
+The UI never blurs what is real and what is not. Badges appear throughout:
+
+- **`REAL`** — live-fetched historical market data (shows the provider, e.g. `REAL · YAHOO FINANCE`).
+- **`SYNTHETIC`** — deterministic generated data used only when a provider is unreachable.
+- **`DEMO`** — simulated trade execution with fake money.
+- **`BACKTEST`** — hypothetical historical results, not live performance.
+- **`ILLUSTRATIVE`** — demo-grade signals (e.g. lexicon sentiment) not meant for decisions.
+
+A persistent **"Not financial advice"** notice and a **"backtests are not guaranteed returns"**
+note are always visible.
+
+---
+
+## Risk controls (enforced server-side)
+
+These are **real backend logic** in `server/risk/riskManager.js`, enforced on demo trades — not
+just UI decoration. Their live state is shown in the Risk panel.
+
+- **2% risk per trade** — position size is computed from the **ATR-based stop distance**, so no
+  single demo trade risks more than 2% of demo equity.
+- **ATR stop-loss & take-profit** — attached to every demo position.
+- **Daily loss limit** — when cumulative demo loss for the day hits the limit, trading **HALTS**
+  automatically.
+- **Kill switch** — `POST /api/risk/kill` cancels open demo orders and halts all agents
+  immediately (also a button in the UI).
+
+---
+
+## Modes
+
+A mode selector is shown; only DEMO is active in Phase 1.
+
+- **DEMO** — ✅ active now. Simulated execution, real data, real risk logic.
+- **PAPER / TESTNET** — 🔒 disabled, labelled *"connect keys in Phase 2."* Will use
+  **Alpaca paper** (stocks) and **Binance testnet** (`testnet.binance.vision`, crypto) — both
+  free, virtual funds, API-key based.
+- **LIVE** — 🔒 locked, labelled *"unlocks after checklist in Phase 3."*
+
+### Canadian broker/exchange facts (reflected in the UI & relevant to later phases)
+- **Kraken** (Payward Canada Inc., registered with the OSC/FINTRAC) is the best Canadian-compliant
+  **live crypto** path; use trade-only, IP-restricted API keys.
+- **Questrade** API order execution is **partner-developers only** — retail clients get
+  data/quotes but **cannot** place orders via API.
+- **Interactive Brokers Canada** — CIRO rule **DMR 3200** prohibits Canadian residents from
+  programmatically submitting orders for **Canadian** products; the paper API works for practice.
+
+---
+
+## Security
+
+- **No API keys anywhere in Phase 1.** Nothing to leak.
+- `.env.example` documents that any future keys live **only** in backend env/vault, are
+  **trade-only**, are **never** exposed to the frontend, and are **never** logged.
+- `server/services/secretsHelper.js` shows the intended pattern: keys would be read from
+  `process.env` on the server only (the helper exists but is not used in Phase 1).
+
+---
+
+## API reference
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET  | `/api/health` | Health + phase/mode |
+| GET  | `/api/universe` | Tradable symbol universe |
+| GET  | `/api/ohlcv?symbol=AAPL` | Historical candles (labelled real/synthetic) |
+| POST | `/api/pipeline/run` | Start a pipeline run (returns a `runId`) |
+| GET  | `/api/pipeline/stream/:runId` | **SSE** live pipeline logs + stage results |
+| GET  | `/api/pipeline/last` | Last completed pipeline result |
+| POST | `/api/research/link` | Ingest an arXiv/SSRN link |
+| POST | `/api/research/upload` | Upload a research PDF (`paper` field) |
+| POST | `/api/research/clear` | Clear ingested research |
+| GET  | `/api/trading/gate/:strategyId` | Approval-gate payload (summary + risk + votes) |
+| POST | `/api/trading/approve` | Approve the gated strategy → demo deploy |
+| POST | `/api/trading/reject` | Reject (logged) |
+| POST | `/api/trading/tick` | Advance the demo price simulation |
+| GET  | `/api/trading/positions` | Open demo positions |
+| GET  | `/api/risk/` | Current risk/halt state |
+| POST | `/api/risk/kill` | Kill switch — cancel demo orders, halt agents |
+| POST | `/api/risk/reset` | Reset demo risk state (new session) |
+| GET  | `/api/risk/integrations` | Phase 2/3 integration stubs status |
+| GET  | `/api/audit` | Append-only audit log |
+
+---
+
+## What Phase 1 does NOT yet do
+
+Being explicit, because honesty is the point of this app:
+
+- ❌ **No real orders.** Nothing connects to a broker or exchange for trading. All execution is
+  simulated.
+- ❌ **No paper/testnet trading.** The PAPER mode is disabled scaffolding only.
+- ❌ **No live trading.** LIVE mode is locked scaffolding only.
+- ❌ **No real-money risk.** Risk controls act on simulated demo equity.
+- ❌ **No persistent database.** State is in-memory; the audit log is in-memory/append-only and
+  resets on restart.
+- ❌ **No authentication / multi-user.** Single-user local/demo app.
+- ❌ **No Telegram or email alerts.** `risk/alertsStub.js` is a no-op interface stub for Phase 2.
+- ❌ **No ML / LLM "AI".** The "agents" are deterministic, inspectable heuristics — intentionally,
+  so every decision is explainable and editable. (Real model integration is a later option.)
+- ❌ **Sentiment is a demo lexicon**, labelled `ILLUSTRATIVE` — not a production signal.
+
+---
+
+## Roadmap: Phase 2 & 3
+
+**Phase 2 — Paper / Testnet (not built yet):**
+- Wire Alpaca paper (stocks) and Binance testnet (crypto) behind the PAPER mode.
+- Read keys from backend env only (pattern already in `secretsHelper.js`).
+- Implement the `alertsStub.js` interface (Telegram/email) for fills and risk events.
+- Persist state + audit log to a database.
+
+**Phase 3 — Live (not built yet):**
+- A pre-flight checklist gate before LIVE unlocks.
+- Kraken (Canadian-compliant) for live crypto with trade-only, IP-restricted keys.
+- Respect CIRO DMR 3200 (no programmatic orders for Canadian products from IBKR Canada).
+- Hard caps, confirmations, and audit on every live action.
+
+---
+
+## Deployment
+
+Deployed on the Abacus supercomputer with a systemd unit (Node server on 127.0.0.1:4178) and an
+nginx vhost reverse-proxying a native hostname. Deploy files live in `deploy/` and are symlinked
+into `/etc`:
+
+```bash
+bash deploy/install.sh
+# Public URL: https://ai-trading-lab-demo.abacusai.cloud
+```
+
+- `deploy/ai-trading-lab.service` — systemd unit (auto-start, restart on failure).
+- `deploy/ai-trading-lab-demo.conf` — nginx vhost (SSE buffering off for the live stream,
+  iframe-friendly CSP, short edge cache).
+- `deploy/install.sh` — idempotent (re)install, safe to re-run after an image update.
+
+---
+
+## License
+
+MIT © Zachary
