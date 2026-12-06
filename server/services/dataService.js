@@ -1,13 +1,16 @@
 // =============================================================================
-//  dataService.js — Fetches REAL historical OHLCV data from free, key-free
-//  sources, with a clearly-labelled SYNTHETIC fallback.
+//  dataService.js — Fetches REAL historical OHLCV data from a free, key-free
+//  source, with a clearly-labelled SYNTHETIC fallback.
 //
-//   - Equities / ETFs  -> Yahoo Finance chart API
-//   - Crypto           -> Binance public klines (data-api.binance.vision)
-//   - Any failure      -> deterministic synthetic OHLCV, dataSource:'synthetic'
+//   - NASDAQ-listed equities / ETFs -> Yahoo Finance chart API (no key)
+//   - Any failure                   -> deterministic synthetic OHLCV
 //
-//  Every result carries `dataSource: 'yahoo' | 'binance' | 'synthetic'` so the
-//  UI can show an honest badge. Results are cached (see cache.js).
+//  Phase 1 is NASDAQ-only, so Yahoo Finance is the single real source. (Crypto
+//  via Binance was removed from Phase 1; a Binance *testnet* path is planned for
+//  the FUTURE Phase-2 PAPER mode — see modes.js / .env.example.)
+//
+//  Every result carries `dataSource: 'yahoo' | 'synthetic'` so the UI can show
+//  an honest badge. Results are cached (see cache.js).
 // =============================================================================
 import { config, UNIVERSE } from '../config.js';
 import { cacheGet, cacheSet } from './cache.js';
@@ -51,20 +54,6 @@ async function fetchYahoo(symbol, interval, range) {
     bars.push(bar(r.timestamp[i] * 1000, o, h, l, c, v ?? 0));
   }
   if (bars.length < 30) throw new Error('Yahoo: too few bars');
-  return bars;
-}
-
-// ---------------------------------------------------------------------------
-//  Binance public klines (crypto). No key required.
-// ---------------------------------------------------------------------------
-async function fetchBinance(symbol, interval, limit) {
-  const url = `${config.binanceBaseUrl}/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${limit}`;
-  const res = await fetchWithTimeout(url);
-  if (!res.ok) throw new Error(`Binance HTTP ${res.status}`);
-  const json = await res.json();
-  if (!Array.isArray(json)) throw new Error(`Binance: ${json?.msg || 'bad payload'}`);
-  const bars = json.map((k) => bar(k[0], k[1], k[2], k[3], k[4], k[5]));
-  if (bars.length < 30) throw new Error('Binance: too few bars');
   return bars;
 }
 
@@ -117,8 +106,9 @@ function synthBars(symbol, n = 400, intervalMs = 86400000) {
  * @param {'daily'|'hourly'} [timeframe]
  */
 export async function getOHLCV(symbol, timeframe = 'daily') {
+  // Phase 1 is NASDAQ-only, so unknown symbols default to Yahoo Finance.
   const meta = UNIVERSE.find((u) => u.symbol === symbol) || {
-    symbol, label: symbol, kind: 'unknown', source: symbol.endsWith('USDT') ? 'binance' : 'yahoo',
+    symbol, label: symbol, kind: 'unknown', source: 'yahoo',
   };
 
   const cacheKey = `ohlcv:${symbol}:${timeframe}`;
@@ -130,16 +120,10 @@ export async function getOHLCV(symbol, timeframe = 'daily') {
   let note = null;
 
   try {
-    if (meta.source === 'binance') {
-      const interval = timeframe === 'hourly' ? '1h' : '1d';
-      bars = await fetchBinance(symbol, interval, 500);
-      dataSource = 'binance';
-    } else {
-      const interval = timeframe === 'hourly' ? '1h' : '1d';
-      const range = timeframe === 'hourly' ? '60d' : '2y';
-      bars = await fetchYahoo(symbol, interval, range);
-      dataSource = 'yahoo';
-    }
+    const interval = timeframe === 'hourly' ? '1h' : '1d';
+    const range = timeframe === 'hourly' ? '60d' : '2y';
+    bars = await fetchYahoo(symbol, interval, range);
+    dataSource = 'yahoo';
   } catch (err) {
     note = `Live source failed (${err.message}); using clearly-labelled SYNTHETIC data.`;
     bars = synthBars(symbol, timeframe === 'hourly' ? 500 : 400,
@@ -152,7 +136,7 @@ export async function getOHLCV(symbol, timeframe = 'daily') {
     label: meta.label,
     kind: meta.kind,
     timeframe,
-    dataSource,     // 'yahoo' | 'binance' | 'synthetic'  <-- honesty field
+    dataSource,     // 'yahoo' | 'synthetic'  <-- honesty field
     note,
     fetchedAt: new Date().toISOString(),
     bars,

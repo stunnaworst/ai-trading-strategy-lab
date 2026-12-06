@@ -71,10 +71,12 @@ public endpoints (see below); if a provider is unreachable it transparently fall
 **clearly-labelled synthetic data** so the pipeline always completes.
 
 ### Data sources (no keys)
-- **Stocks/ETFs** (AAPL, SPY, TSLA, MSFT): Yahoo Finance public chart endpoint.
-- **Crypto** (BTCUSDT, ETHUSDT): Binance public klines via `data-api.binance.vision`
-  (the main `api.binance.com` is geo-blocked in many regions, so the data mirror is used).
+Phase 1 real data is **NASDAQ-listed instruments only**, served by Yahoo Finance.
+- **NASDAQ equities** (AAPL, MSFT, NVDA, GOOGL, AMZN, TSLA, META, AMD, NFLX) and
+  the **NASDAQ-100 ETF** (QQQ): Yahoo Finance public chart endpoint.
 - **Fallback:** deterministic synthetic OHLCV, always badged `SYNTHETIC` in the UI.
+- **Crypto (Binance testnet)** is intentionally out of scope here — it's a **Phase 2**
+  item (PAPER mode), not part of the Phase-1 real-data universe.
 
 ---
 
@@ -161,7 +163,7 @@ ai-trading-strategy-lab/
 │   ├── config.js           # port/host, symbol universe, fees/slippage, risk defaults
 │   ├── routes/             # data, pipeline, research, trading, risk, audit, index
 │   ├── services/
-│   │   ├── dataService.js  # Yahoo + Binance + synthetic fallback
+│   │   ├── dataService.js  # Yahoo Finance (NASDAQ) + synthetic fallback
 │   │   ├── cache.js        # on-disk OHLCV cache
 │   │   ├── indicators.js   # SMA/EMA/RSI/MACD/ATR/Bollinger/Donchian
 │   │   ├── strategies.js   # 6 strategy families
@@ -193,7 +195,7 @@ ai-trading-strategy-lab/
 
 | Feature | Where | Status |
 |---|---|---|
-| Real historical data (stocks + crypto) | `services/dataService.js` | ✅ Working |
+| Real historical data (NASDAQ equities + ETF, Yahoo Finance) | `services/dataService.js` | ✅ Working |
 | Labelled synthetic fallback | `services/dataService.js` | ✅ Working |
 | 7 technical indicators | `services/indicators.js` | ✅ Working |
 | 6 strategy families | `services/strategies.js` | ✅ Working |

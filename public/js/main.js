@@ -21,8 +21,7 @@ let currentResult = null;
 function setDataBadge(source, note) {
   const badge = $('#data-badge');
   const map = {
-    yahoo: ['tag tag-real', '🟢 REAL · Yahoo Finance'],
-    binance: ['tag tag-real', '🟢 REAL · Binance'],
+    yahoo: ['tag tag-real', '🟢 REAL · Yahoo Finance (NASDAQ)'],
     synthetic: ['tag tag-synthetic', '🟠 SYNTHETIC (fallback)'],
   };
   const [cls, label] = map[source] || ['badge badge-neutral', '—'];

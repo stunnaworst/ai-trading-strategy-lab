@@ -61,7 +61,7 @@ db.exec(`
     strategy_id   TEXT NOT NULL,
     strategy_name TEXT,
     symbol        TEXT,
-    data_source   TEXT,                     -- yahoo / binance / synthetic
+    data_source   TEXT,                     -- yahoo / synthetic
     approved_by   TEXT,
     approved_at   TEXT,                     -- ISO timestamp
     status        TEXT                      -- live-demo / blocked / closed
