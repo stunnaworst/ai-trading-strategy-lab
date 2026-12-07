@@ -26,7 +26,13 @@ export function renderStrategies(strategies, onDeploy) {
 
         el('div', {}, [
           el('span', { class: `risk-pill risk-${s.riskLevel}` }, `${s.riskLevel} risk`),
+          s.setupLabel ? el('span', { class: 'setup-pill' }, s.setupLabel) : null,
         ]),
+        // NASDAQ/NQ setup this strategy proxies (KB 07).
+        s.nqSetup ? el('div', { class: 'strat-setup hint' }, `🎯 NASDAQ setup: ${s.nqSetup}`) : null,
+
+        // CONFLUENCE — the KB 7-point checklist (the backbone of "most confident").
+        confluenceBlock(s.confluence),
 
         // BACKTEST metrics — clearly labelled.
         el('div', { class: 'section-label' }, '📊 Backtested (hypothetical)'),
@@ -61,6 +67,32 @@ export function renderStrategies(strategies, onDeploy) {
       ])
     );
   }
+}
+
+/**
+ * Render the KB 7-point confluence checklist for a strategy card:
+ * the score (x/7), the size tier (FULL/HALF/NO-TRADE), and each check with a
+ * pass/fail mark, the plain-English detail, and the KB citation it came from.
+ */
+function confluenceBlock(conf) {
+  if (!conf) return null;
+  const tierClass = conf.tier === 'full' ? 'tier-full' : conf.tier === 'half' ? 'tier-half' : 'tier-none';
+  return el('div', { class: 'confluence-block' }, [
+    el('div', { class: 'section-label' }, '🎯 Confluence — KB 7-point checklist'),
+    el('div', { class: 'confluence-head' }, [
+      el('span', { class: `confluence-score ${tierClass}` }, `${conf.score}/${conf.max}`),
+      el('span', { class: `tier-pill ${tierClass}` }, conf.tierLabel),
+    ]),
+    el('ul', { class: 'confluence-checks' },
+      (conf.checks || []).map((c) =>
+        el('li', { class: c.pass ? 'chk-pass' : 'chk-fail', title: c.kb ? `KB: ${c.kb}` : '' }, [
+          el('span', { class: 'chk-mark' }, c.pass ? '✓' : '✗'),
+          el('span', { class: 'chk-label' }, c.label),
+          c.kb ? el('span', { class: 'chk-kb' }, c.kb) : null,
+        ])
+      )
+    ),
+  ]);
 }
 
 function metric(val, label, colorBy) {

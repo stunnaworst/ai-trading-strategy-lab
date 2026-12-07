@@ -37,6 +37,10 @@ export function run(ctx) {
       bestRegime: s.bestRegime,
       worstRegime: s.worstRegime,
       regimeFit,
+      // C7 — NASDAQ/NQ setup framing (KB 07). setupLabel drives the trend-vs-range
+      // pill on the card; nqSetup names the documented intraday setup it proxies.
+      setupLabel: s.setupLabel || (s.family === 'Mean-Reversion' ? 'range' : s.family === 'Breakout' ? 'breakout' : 'trend'),
+      nqSetup: s.nqSetup || null,
       inspiredBy: researchTitle, // link for the Research Map
     };
   });
@@ -47,11 +51,15 @@ export function run(ctx) {
   const chosen = candidates.slice(0, 6);
   ctx.candidates = chosen;
 
+  // Which NASDAQ/NQ setups are in play this run (for the agent card + stream).
+  const setupMix = [...new Set(chosen.map((c) => c.setupLabel))].join(' + ');
   const reasoning =
     `Detected regime "${regime.label || (favorTrend ? 'trending' : 'range')}" → favoring ` +
-    `${favorTrend ? 'TREND' : 'MEAN-REVERSION'} families. Generated ${chosen.length} candidate strategies ` +
-    `across ${new Set(chosen.map((c) => c.family)).size} families, each with starting parameters. ` +
-    `These will be backtested, risk-checked, and ranked before any demo deployment.`;
+    `${favorTrend ? 'TREND (ORB / 9-20 EMA pullback / momentum continuation)' : 'RANGE (VWAP/POC mean-reversion, failed-breakout fade)'} ` +
+    `NASDAQ setups (KB 07). Generated ${chosen.length} candidates across ` +
+    `${new Set(chosen.map((c) => c.family)).size} families (${setupMix}), each a daily/hourly proxy for the ` +
+    `listed intraday setup. They are backtested, confluence-scored (7-point checklist), risk-checked, and ` +
+    `ranked by confidence before any demo deployment.`;
 
   return {
     ...meta,

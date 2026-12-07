@@ -19,6 +19,18 @@ import {
 import { riskState } from '../risk/riskManager.js';
 import { state, nextId } from '../store/store.js';
 import { audit } from '../store/audit.js';
+import { computeInternals } from './internals.js';
+import { getMacroContext } from './macro.js';
+import { getSession } from './marketClock.js';
+import { citeLabel } from './knowledge.js';
+
+// Small helper: append a "(KB file:Lline)" citation to a stream line when the
+// knowledge base has a relevant snippet, so each stage shows WHAT + WHY tied to
+// the uploaded day-trading KB.
+const kbTag = (topic) => {
+  const c = citeLabel(topic);
+  return c ? ` [KB ${c}]` : '';
+};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -119,11 +131,39 @@ async function execute(run, { symbol, timeframe, research }) {
   log(run, 'strategy', 'Detecting market regime…');
   await sleep(d);
   const reg = runAndRecord('regime');
-  log(run, 'strategy', `Regime: ${reg.outputs.label}.`);
-  log(run, 'strategy', 'Generating candidate strategies…');
+  log(run, 'strategy', `Regime: ${reg.outputs.label} (trend-vs-range drives which NASDAQ setups apply).${kbTag('structure')}`);
+  log(run, 'strategy', `Generating NASDAQ/NQ candidate setups (ORB, VWAP reclaim, 9/20-EMA pullback, failed-breakout trap, mean-reversion)…${kbTag('setups')}`);
   await sleep(d);
   const gen = runAndRecord('strategy_gen');
   log(run, 'strategy', `Generated ${gen.outputs.count} candidates.`);
+
+  // --- Confluence context: internals (breadth), macro (cross-asset + calendar),
+  //     market session. These are ASYNC fetches, so compute them here (inside the
+  //     async pipeline) and attach to ctx BEFORE the synchronous confluence agent
+  //     runs. This is the KB "analysis stack" feeding the 7-point checklist.
+  log(run, 'strategy', `Gathering confluence context — breadth internals, macro cross-asset, market clock…${kbTag('internals')}`);
+  ctx.session = getSession();
+  try {
+    [ctx.internals, ctx.macro] = await Promise.all([computeInternals(), getMacroContext()]);
+  } catch (err) {
+    log(run, 'strategy', `⚠ Confluence context partial (${err.message}); scoring with what is available.`);
+    ctx.internals = ctx.internals || {};
+    ctx.macro = ctx.macro || {};
+  }
+  ctx.riskPolicy = {
+    atrStopMultiple: config.risk.atrStopMultiple,
+    atrTakeProfitMultiple: config.risk.atrTakeProfitMultiple,
+  };
+  log(run, 'strategy', `Session ${ctx.session.session}${ctx.session.subPhase ? ' / ' + ctx.session.subPhase : ''}; `
+    + `breadth ${ctx.internals.bias || 'n/a'} (${ctx.internals.dataSource || 'n/a'}); `
+    + `macro ${ctx.macro.riskTilt || 'n/a'}.`);
+  await sleep(d / 2);
+  log(run, 'strategy', `Scoring each candidate on the KB 7-point confluence checklist…${kbTag('confluence')}`);
+  const confAgent = runAndRecord('confluence');
+  if (confAgent.outputs?.top) {
+    log(run, 'strategy', `Highest confluence: ${confAgent.outputs.top.name} `
+      + `(${confAgent.outputs.top.score}/7 → ${confAgent.outputs.top.tier.toUpperCase()} size) — ranked most-confident first.`);
+  }
   setStatus(run, 'strategy', 'done');
 
   // ---- Stage 4: Backtesting ----------------------------------------------
@@ -140,7 +180,7 @@ async function execute(run, { symbol, timeframe, research }) {
   // ---- Stage 5: Risk checks ----------------------------------------------
   setStatus(run, 'risk', 'running');
   const rs = riskState();
-  log(run, 'risk', `Risk policy: ${rs.riskPerTradePct}% per trade, ATR×${rs.atrStopMultiple} stop, daily loss limit ${rs.dailyLossLimitPct}%.`);
+  log(run, 'risk', `Risk policy: ${rs.riskPerTradePct}% per trade, ATR×${rs.atrStopMultiple} stop, daily loss limit ${rs.dailyLossLimitPct}%.${kbTag('risk')}`);
   await sleep(d);
   runAndRecord('ranking');
   runAndRecord('execution');
@@ -187,6 +227,11 @@ async function execute(run, { symbol, timeframe, research }) {
     research: ctx.research,
     regime: ctx.regime,
     sentiment: { label: ctx.sentiment.label, composite: ctx.sentiment.composite },
+    // Confluence context (KB 7-point checklist inputs) surfaced for the UI.
+    session: ctx.session,
+    internals: ctx.internals,
+    macro: ctx.macro,
+    confluenceById: ctx.confluenceById,
     indicators: ctx.indicators.latest,
     // Series for charts (downsampled timestamps + closes).
     series: buildSeries(ctx.bars),
