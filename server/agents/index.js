@@ -20,10 +20,13 @@ import * as regime from './regime.js';
 import * as backtest from './backtest.js';
 import * as ranking from './ranking.js';
 import * as execution from './execution.js';
+import * as confluence from './confluence.js';
 
-// Ordered registry (ids match the 9 required agents).
+// Ordered registry (agent ids). The 9 core agents plus the KB-driven
+// Confluence scorer (07_setups_and_confluence_checklist.md), which runs in the
+// strategy stage once internals/macro/session context is available.
 export const AGENTS = [
-  marketData, research, strategyGen, indicators, sentiment, regime, backtest, ranking, execution,
+  marketData, research, strategyGen, indicators, sentiment, regime, backtest, ranking, execution, confluence,
 ];
 
 export const AGENT_BY_ID = Object.fromEntries(AGENTS.map((a) => [a.meta.id, a]));
@@ -95,6 +98,17 @@ export function buildVotes(ctx) {
   add('execution', 'Execution', execOut?.riskReady ? 'approve' : 'reject', execOut?.riskReady ? 0.6 : 0.9,
     execOut?.riskReady ? 'Risk engine armed; plan ready (awaits approval).' : 'Risk engine blocked.');
 
+  // 10. Confluence — the KB 7-point checklist is the backbone of "most
+  //     confident". Size tier maps directly to a vote: FULL→approve,
+  //     HALF→hold, NO-TRADE→reject. Confidence scales with the score.
+  const conf = ctx.confluenceById?.[top?.id];
+  if (conf) {
+    const cVote = conf.tier === 'full' ? 'approve' : conf.tier === 'half' ? 'hold' : 'reject';
+    add('confluence', 'Confluence', cVote, 0.5 + (conf.score / 7) * 0.45,
+      `7-point checklist: ${conf.score}/7 → ${conf.tierLabel}. `
+      + `${conf.checks.filter((c) => c.pass).map((c) => c.label).join(', ') || 'no checks passed'}.`);
+  }
+
   // Consensus: weighted approve share.
   const scoreOf = (v) => (v.vote === 'approve' ? 1 : v.vote === 'hold' ? 0.5 : 0);
   const totalW = votes.reduce((a, v) => a + v.confidence, 0) || 1;
@@ -132,9 +146,23 @@ export function buildStrategyCards(ctx) {
         inspiredBy: c.inspiredBy,
         rank: r.rank,
         composite: r.composite,
+        rankComponents: r.components,       // incl. confluenceScore (auditable)
         riskLevel: r.riskLevel,
+        setupLabel: c.setupLabel,           // trend-vs-range label (C7)
+        nqSetup: c.nqSetup,                 // documented NASDAQ/NQ setup it proxies (C7)
         bestRegime: c.bestRegime,
         worstRegime: c.worstRegime,
+        // CONFLUENCE — KB 7-point checklist: score, size tier, per-check breakdown.
+        confluence: c.confluence
+          ? {
+              score: c.confluence.score,
+              max: c.confluence.max,
+              tier: c.confluence.tier,
+              tierLabel: c.confluence.tierLabel,
+              checks: c.confluence.checks,
+              reasoning: c.confluence.reasoning,
+            }
+          : null,
         // BACKTESTED metrics (clearly separated from LIVE/DEMO in the UI).
         backtest: {
           expectedReturnPct: b.metrics.cagrPct,     // annualized (illustrative)

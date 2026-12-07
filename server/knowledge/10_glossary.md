@@ -1,0 +1,48 @@
+# Glossary (Day Trading Knowledge Base)
+Last researched: November 2026.
+
+- 0DTE: options expiring the same day they are traded. About 60-66% of SPX options volume in 2026.
+- ADD ($ADD): NYSE advancing issues minus declining issues; a breadth measure.
+- Anchored VWAP: VWAP calculated from a chosen event or bar rather than the session open.
+- ATR: Average True Range; average size of a bar's range, used for stops and targets.
+- Backwardation: VIX futures curve where near months are priced above later months; signals stress.
+- BOS (Break of Structure): price breaks the latest swing point in the trend's direction.
+- Call Wall: strike with the largest call gamma; often resistance.
+- Charm: change in an option's delta as time passes (delta decay).
+- CHoCH (Change of Character): first break of structure against the trend.
+- Confluence: multiple independent signals agreeing.
+- Contango: VIX futures curve where later months are priced above near months; normal/calm.
+- COT: CFTC Commitments of Traders report on futures positioning.
+- Dark pool print: large trade executed off public exchanges.
+- Delta: how much an option's price changes per $1 move in the underlying.
+- DEX: dealer delta exposure.
+- DXY: US Dollar Index.
+- ES / NQ: S&P 500 and Nasdaq-100 E-mini futures.
+- Expected move: price range implied by options by a given expiration; about 85% of the ATM straddle.
+- FOMC: Federal Open Market Committee (sets US interest rates).
+- Gamma: rate of change of delta per $1 move in the underlying.
+- GEX: gamma exposure; dollars of hedging dealers must do per 1% move.
+- IV: implied volatility.
+- MMM: Market Maker Move indicator in Thinkorswim showing the priced-in event move.
+- MOC: market-on-close orders; imbalances published around 3:50 ET.
+- NFP: Non-Farm Payrolls jobs report.
+- OPEX: options expiration; monthly OPEX is the third Friday.
+- ORB: Opening Range Breakout.
+- PDH / PDL / PDC: prior day high, low, close.
+- PDT rule: Pattern Day Trader rule; its $25,000 minimum was eliminated effective June 4, 2026.
+- POC: point of control; price with the most volume traded.
+- Put Wall: strike with the largest put gamma; often support.
+- Rule of 16: VIX / 16 is about the expected daily % move.
+- RVOL: relative volume versus normal for that time of day.
+- Skew: relative pricing of puts versus calls.
+- Sweep: aggressive options order filled across multiple exchanges.
+- TICK ($TICK): NYSE upticks minus downticks.
+- TRIN: Arms Index; volume-weighted breadth (below 1 bullish, above 1 bearish).
+- Triple witching: quarterly OPEX in March, June, September, December.
+- Value Area: price range holding about 70% of volume.
+- Vanna: change in an option's delta when implied volatility changes.
+- VIX / VIX1D / VVIX: 30-day S&P implied vol / 1-day S&P implied vol / volatility of VIX.
+- VOLD ($VOLD): up volume minus down volume.
+- Volatility Trigger: SpotGamma proprietary regime level near Zero Gamma.
+- VWAP: volume-weighted average price.
+- Zero Gamma / Gamma Flip: price where net dealer gamma changes sign.

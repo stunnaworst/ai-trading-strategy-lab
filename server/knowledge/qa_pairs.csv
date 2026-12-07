@@ -1,0 +1,41 @@
+question,answer
+What is gamma exposure (GEX)?,"GEX is the estimated dollar value of stock that options dealers must buy or sell per 1% move in the underlying to stay delta-neutral, aggregated across all strikes and expirations. It tells you whether dealer hedging will dampen or amplify price moves."
+What happens in a positive gamma regime?,"Dealers are net long gamma, so they sell into rallies and buy dips. Volatility is suppressed, price tends to mean-revert and pin, and ranges are common. Favor fading extremes toward the Call Wall and Put Wall."
+What happens in a negative gamma regime?,"Dealers are net short gamma, so they buy rallies and sell dips. Volatility is amplified and trends extend. Favor momentum trades, use wider stops and smaller size."
+What is the gamma flip or zero gamma level?,"The price where net dealer gamma changes sign. Above it the market tends to be calmer; below it, more volatile. Volatility often expands as price crosses it. It is the most-watched GEX level."
+What is a Call Wall?,The strike with the largest call gamma concentration. It often acts as resistance or a ceiling because dealer hedging leans against rallies into it.
+What is a Put Wall?,The strike with the largest put gamma concentration. It often acts as support. A break below it can accelerate selling because dealers must sell to re-hedge.
+What does a wall migration mean?,"When the Call Wall or Put Wall moves to a new strike, the market's expected range is repricing, often before price shows it."
+How reliable are GEX levels?,"They are model estimates based on assumptions about dealer positioning. Vendors differ and flip levels can jump. Treat them as zones, confirm with price action, and re-check after big news or a VIX move of more than 10%."
+What is vanna?,"Vanna is how an option's delta changes when implied volatility changes. When IV falls, dealers buy back hedges, which can fuel a vol-crush rally; when IV spikes, the reverse can fuel selling. It matters most for longer-dated options."
+What is charm?,"Charm is how an option's delta changes as time passes (delta decay). It is strongest near expiration and on 0DTE, driving afternoon drifts and end-of-day pins."
+How do vanna and charm affect monthly OPEX?,"In calm, falling-volatility markets, supportive vanna and charm flows often build into monthly OPEX (third Friday), followed by a window of weakness after OPEX when those positions roll off."
+How much of SPX options volume is 0DTE?,About 60-66% in 2026. Cboe reported a record 66.2% in July 2026.
+How do I write a gamma thesis?,"Write one sentence combining regime and levels, e.g. 'Positive gamma, flip 65 points below, call wall 30 above -> range fade.' If you cannot write it in one sentence, do not trade."
+How do I convert SPX gamma levels to SPY or ES?,"For SPY, divide the SPX level by about 10 (check that day's actual ratio). For ES futures, add the current ES-minus-SPX spread."
+How do I find the expected move?,"In Thinkorswim's option chain, the +/- dollar figure on each expiration header is the expected move. Rule of thumb: about 85% of the at-the-money straddle. For SPX today, VIX1D divided by 16 gives an approximate % range."
+What is the Market Maker Move?,"A Thinkorswim indicator that appears when front-expiration IV exceeds the next expiration's, usually before earnings or events. It shows the dollar move priced in. Example: $216.88 stock with MMM +/-16.74 implies about $200 to $233."
+How should I use the expected move in trading?,"Inside the range is normal. At the edge, price is stretched; fade it in positive gamma. A breakout from the range on volume is unusual; follow it in negative gamma."
+What does the VIX term structure tell me?,Contango (later months above near months) is normal and calm. Backwardation (near months above later months) signals stress and often appears near short-term bottoms; wait for it to start normalizing before buying.
+What is the rule of 16?,VIX divided by 16 approximates the expected daily % move of the S&P 500. VIX1D divided by 16 approximates today's expected range.
+How do I read $TICK?,NYSE upticks minus downticks. +/-600 is a signal zone and +/-1000 marks strong buy or sell programs. Repeated extremes in one direction confirm a trend; a lone extreme at a range edge can be a fade.
+How do I tell a trend day from a range day?,"Watch $ADD. If ADD trends one direction all session (e.g., +1500 and rising), it is likely a trend day, so do not fade it. If ADD chops around zero, it is likely a range day, so fade extremes."
+What is an internals divergence?,When the index makes a new high or low but ADD and VOLD do not confirm. It signals a weak move and a possible reversal.
+What are the TradingView symbols for market internals?,"USI:TICK, USI:ADD, USI:VOLD and USI:TRIN."
+What is the correct order of analysis?,"Macro/news, then higher-timeframe price structure, then volatility, then gamma positioning, then breadth/internals, then stock selection and optional flow. Each layer can veto the ones below it."
+What is the confluence checklist?,"Score 1 point each: higher-timeframe trend agrees; price at a key level; gamma regime fits the setup; internals confirm; price within the expected move (or breaking out with volume); no high-impact news within 30 minutes; clear stop with at least 1.5-2:1 reward-to-risk. 5-7 = full size, 3-4 = half size, 0-2 = no trade."
+How do I size a position?,"Size = (account value x risk %) / (entry minus stop distance). Risk 0.5-1% per trade. Example: $10,000 account at 1% risk = $100; entry $50.00, stop $49.50 -> 200 shares."
+What is the daily loss limit?,Stop trading for the day after losing 2-3% of the account.
+"How should I trade around CPI, NFP or FOMC?","Do not open new positions into the release. Wait 5-15 minutes for the first spike to settle and trade the second move. For FOMC (2:00 ET decision, 2:30 ET press conference) the first move is often reversed."
+Was the Pattern Day Trader rule eliminated?,"Yes. The SEC approved eliminating the PDT designation and $25,000 minimum on April 14, 2026, effective June 4, 2026, replaced by intraday margin standards. Brokers may phase it in through about October 2027."
+What is an Opening Range Breakout?,"A trade on the break of the first 15 or 30 minutes' high or low, with volume, in the direction of the higher-timeframe trend."
+What is a VWAP reclaim?,"Price moves back above VWAP and holds, a common long trigger. A rejection at VWAP from below is a common short trigger."
+What timeframes should I use?,Monthly/weekly for primary trend and major levels; daily for swing structure and the day's bias; 4H/1H for intermediate structure; 15m/5m for session levels and setups; 1m only for execution.
+How do I find stocks to day trade with Finviz?,"Screen for price > $5, average volume > 500K, relative volume > 1.5-2, and a gap of more than 3-4%. Optionally float < 50M. Skip any name without a news catalyst. Finviz free is delayed, so monitor in TradingView or Thinkorswim."
+What is the best free tool stack?,"Thinkorswim or TradingView for charts, SpotGamma's free SPX gamma chart and daily levels, VIX Central for term structure, and Forex Factory for the economic calendar."
+Can any indicator predict market direction?,"No. Tools provide probabilities, context and levels. Accuracy comes from confluence of independent signals plus strict risk management. When signals conflict, use smaller size or no trade."
+What should I watch in the last hour of trading?,"0DTE charm and gamma pinning toward large strikes, market-on-close imbalances published around 3:50 ET, and whether price is crossing the gamma flip."
+When is monthly OPEX?,"The third Friday of each month. Quarterly OPEX (triple witching) is in March, June, September and December."
+What are warning signs in volatility?,"SPX and VIX rising together, VVIX rising while VIX is still low, and the VIX curve flipping into backwardation."
+How do I use options flow?,"Look for large sweeps where volume exceeds open interest, at the ask, in near-dated options. Treat them as clues, not signals, because many are hedges."
+How do I improve my accuracy over time?,"Journal every trade with setup, confluence score and result. After 50-100 trades, calculate win rate and expectancy per setup. Practice new setups in replay or paper trading first."
