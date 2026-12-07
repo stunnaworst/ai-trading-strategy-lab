@@ -160,6 +160,19 @@ export async function openGate(strategyId) {
       row('Demo equity', fmtMoney(rc.equity)),
     ]));
 
+    // Prop-rule pre-checks (D12) — demo-enforced; informs the approval decision.
+    const pc = g.propChecks;
+    if (pc) {
+      const propRows = [
+        row('Account', pc.account ? `${pc.account.label}` : '—'),
+        row('Trailing DD cushion', pc.trailingCushion == null ? '—' : fmtMoney(pc.trailingCushion)),
+        row('Daily loss remaining', pc.dailyLossRemaining == null ? '—' : fmtMoney(pc.dailyLossRemaining)),
+      ];
+      for (const b of pc.blocks || []) propRows.push(el('div', { class: 'overfit-warn' }, `BLOCK: ${b}`));
+      for (const w of pc.warnings || []) propRows.push(el('div', { class: 'hint' }, `⚠ ${w}`));
+      body.append(section('Prop-rule pre-checks (demo-enforced)', propRows));
+    }
+
     // Votes
     body.append(section(`Agent votes — consensus ${g.consensus.score}% (${g.consensus.label})`,
       g.votes.map((v) => row(v.name, `${v.vote.toUpperCase()} (${Math.round(v.confidence * 100)}%)`))));
