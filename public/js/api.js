@@ -42,6 +42,32 @@ export const api = {
       body: JSON.stringify({ url }),
     }),
   researchClear: () => jsonFetch('/api/research/clear', { method: 'POST' }),
+
+  // ---- Market context (clock / breadth / macro / KB / watch loop) ----
+  clock: () => jsonFetch('/api/market/clock'),
+  internals: () => jsonFetch('/api/market/internals'),
+  macro: () => jsonFetch('/api/market/macro'),
+  kbManifest: () => jsonFetch('/api/market/kb/manifest'),
+  watch: () => jsonFetch('/api/market/watch'),
+
+  // ---- Accounts & prop rules (D9–D12) ----
+  accounts: () => jsonFetch('/api/accounts'),
+  accountPresets: () => jsonFetch('/api/accounts/presets'),
+  saveAccount: (profile) =>
+    jsonFetch('/api/accounts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(profile),
+    }),
+  activateAccount: (id) =>
+    jsonFetch('/api/accounts/activate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    }),
+  rulesStatus: () => jsonFetch('/api/accounts/rules-status'),
+  rulesReset: () => jsonFetch('/api/accounts/rules-reset', { method: 'POST' }),
+  ninjaPreview: (symbol, side = 'long') =>
+    jsonFetch(`/api/accounts/ninjatrader/preview?symbol=${encodeURIComponent(symbol)}&side=${side}`),
+  tradeify: () => jsonFetch('/api/accounts/tradeify'),
   researchUpload: (file) => {
     const fd = new FormData();
     fd.append('paper', file);

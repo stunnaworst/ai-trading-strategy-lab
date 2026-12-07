@@ -28,6 +28,13 @@
       </div>
     </div>
 
+    <!-- Session clock badge (B5) — live ET session + flatten countdown -->
+    <div id="clock-badge" class="clock-badge" role="status" aria-live="polite" title="US market session (Eastern Time)">
+      <span class="clock-dot" aria-hidden="true">●</span>
+      <span class="clock-session">—</span>
+      <span class="clock-time"></span>
+    </div>
+
     <!-- Mode selector (UI scaffolding only in Phase 1) -->
     <div class="mode-selector" role="group" aria-label="Operating mode">
       <button class="mode-btn is-active" data-mode="demo" aria-pressed="true">
@@ -85,6 +92,16 @@
     <section class="panel" aria-label="AI pipeline">
       <h2 class="panel-title">⚙️ Live pipeline</h2>
       <div id="pipeline" class="pipeline"></div>
+    </section>
+
+    <!-- ================= Live Watch (B6) ================= -->
+    <section class="panel" aria-label="Live market watch">
+      <h2 class="panel-title">👁️ Live Watch
+        <span class="hint">(constantly watching — breadth, macro &amp; the session clock; notable changes are audited)</span>
+      </h2>
+      <div id="live-watch" class="live-watch">
+        <p class="empty">Starting the watch loop… the first snapshot appears within a few seconds.</p>
+      </div>
     </section>
 
     <!-- ================= Dashboard grid ================= -->
@@ -164,6 +181,12 @@
           <button id="audit-refresh" class="btn btn-ghost btn-sm">↻</button>
         </h2>
         <div id="audit" class="audit-trail"></div>
+      </section>
+
+      <!-- Accounts & Prop Rules (D9–D12) -->
+      <section class="panel span-12" aria-label="Accounts and prop rules">
+        <h2 class="panel-title">🏦 Accounts &amp; Prop Rules <span class="tag-demo">DEMO-ENFORCED</span></h2>
+        <div id="accounts-panel" class="accounts-panel"></div>
       </section>
 
       <!-- Modes explainer -->

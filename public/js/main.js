@@ -14,6 +14,9 @@ import {
 } from './trading.js';
 import { refreshAudit, wireAudit } from './audit.js';
 import { renderModes } from './modes.js';
+import { startClock } from './clock.js';
+import { startWatchPanel } from './watch.js';
+import { renderAccounts } from './accounts.js';
 
 let currentResult = null;
 
@@ -137,6 +140,9 @@ async function init() {
   refreshPositions();
   refreshAudit();
   startTickLoop(); // harmless when there are no open positions
+  startClock();       // B5 — header session-clock badge
+  startWatchPanel();  // B6 — Live Watch panel (polls the watch-loop snapshot)
+  renderAccounts();   // D9–D12 — Accounts & Prop Rules panel
 }
 
 init();
