@@ -300,9 +300,87 @@ A mode selector is shown; only DEMO is active in Phase 1.
 
 ---
 
+## Knowledge base (KB) integration
+
+A day-trading knowledge base ships with the app at `server/knowledge/` (11 `.md` files plus
+`qa_pairs.csv`). `server/services/knowledge.js` indexes them (`kbManifest()`), and agents **cite the
+KB by file + line** in the pipeline stream and on strategy cards. The system-prompt persona is kept
+as a *reference doc only* (`system_prompt.reference.txt`), not wired into app behaviour.
+
+- `GET /api/market/kb/manifest` → the shipped KB files, topics, QA count and line counts.
+
+## Confluence scoring (7-point checklist)
+
+`server/agents/confluence.js` scores each candidate strategy against the KB's 7-point confluence
+checklist (`07_setups_and_confluence_checklist.md`): (1) HTF trend agrees, (2) at a key level,
+(3) gamma regime fits, (4) internals confirm, (5) within/breaking the expected move, (6) no
+high-impact news in the next 30 min, (7) clear stop with ≥1.5–2:1 R:R. Each check cites the KB.
+
+**Size tier by score:** 5–7 = **full**, 3–4 = **half**, 0–2 = **no trade**. Ranking and consensus
+weight the confluence score, and each strategy card shows `x/7`, the per-check detail, and the tier.
+
+## NASDAQ news-watch, market clock & watch loop
+
+- **Market clock** (`server/services/marketClock.js`, `GET /api/market/clock`) reports the ET
+  session (CLOSED / PRE-MARKET / OPEN / AFTER-HOURS), sub-phase, and the flatten countdown; a header
+  badge polls it.
+- **Macro/news** (`server/services/macro.js`) pulls mega-cap moves (NVDA, MSFT, AAPL, AMZN, META,
+  GOOGL, AVGO, TSLA), cross-asset context and an econ calendar, each labelled `REAL` or
+  `ILLUSTRATIVE`, and flags mega-caps big enough to move NQ.
+- **Watch loop** (`server/services/watchLoop.js`) is the "constantly watching" background loop. Its
+  cadence adapts to the session (brisk at the open, lazy overnight); it keeps a Live Watch snapshot
+  the UI polls (`GET /api/market/watch`) and **audits notable changes** (session flips, bias flips,
+  new NQ-mover flags, approaching high-impact windows).
+
+## Prop-rules engine (demo-enforced)
+
+`server/risk/propRules.js` models the **Tradeify** rule set and enforces it server-side on the DEMO
+simulated account (no real orders). It reads the **active account profile**
+(`server/services/accounts.js`, SQLite-persisted) for the rule config and the live risk state:
+
+| Rule | Severity | Behaviour |
+|------|----------|-----------|
+| Trailing max drawdown | **HARD** | Trails the high-water mark; checked in real time vs net-liq (incl. unrealized). Touch ⇒ account FAIL: all demo positions flattened, trading halted. |
+| Daily loss limit | **SOFT** | Hitting it ends the day (entries paused until the next session, 6:00 PM ET). Account not failed. |
+| Consistency | report | biggest-winning-day ÷ total-net-profit vs the plan cap (Growth 35%, Lightning 20→30%, Select 30% eval / none funded). Reports payout eligibility. |
+| 10-second rule | report + flag | Flags sub-10s trades; reports %-of-trades and %-of-profit held >10s. |
+| Flatten by 4:45 PM ET | AUTO | The watch loop auto-flattens open demo positions at/after the deadline. |
+| No hedging | block | Rejects opening an opposing position in a correlated instrument (NQ/MNQ/QQQ). |
+
+Live status: `GET /api/accounts/rules-status`. The **approval gate** also shows prop-rule pre-checks
+(trailing-DD cushion, daily-loss remaining, consistency impact, hard blocks) so approval is informed.
+
+## NinjaTrader / Tradeify integration reality
+
+**Not connected. No credentials stored. No live orders in Phase 1.**
+
+- The Lab runs on a **Linux cloud VM**; **NinjaTrader 8 is a Windows desktop app**, so the Lab
+  cannot drive NinjaTrader directly from here.
+- Tradeify links to NinjaTrader only through **Tradovate**. The **Tradovate API is available on
+  FUNDED accounts only** — not during the evaluation / sim-funded phase.
+- During a challenge, automation must use **NinjaTrader ATI** (local `OIF` order-instruction files in
+  `Documents\NinjaTrader 8\incoming\`) or a webhook relay (CrossTrade / PitBridge). NT8 has no native
+  REST API. ATI/OIF is fire-and-forget with **no built-in prop-rule checks** — so the Lab enforces
+  the prop rules itself (demo) *before* any order text is produced.
+- **Front-month contract resolver** (`server/integrations/ninjatrader.js`): NQ/MNQ are **quarterly**
+  futures (Mar/Jun/Sep/Dec → H/M/U/Z). An OIF naming a **stale/expired** contract will **not fill**,
+  so the Lab always resolves and uses the **current front-month** contract (picking the quarter whose
+  roll date, ~8 days before the 3rd-Friday expiry, is still ahead) and shows it plus the roll caveat
+  in every dry-run preview and in the Accounts UI.
+- **Dry-run preview:** `GET /api/accounts/ninjatrader/preview?symbol=NQ` returns labelled OIF text
+  (`PLACE` / `CLOSEPOSITION` / `FLATTENEVERYTHING`) for the resolved contract. The UI has a
+  **"Preview NinjaTrader order (dry-run)"** button.
+- **Later-phase bridge:** a tiny app on the user's Windows PC polls a Lab signal endpoint and writes
+  the OIF files locally (or relays a webhook). No live routing happens in Phase 1.
+
 ## What Phase 1 does NOT yet do
 
 Being explicit, because honesty is the point of this app:
+
+- ❌ **NinjaTrader / Tradeify are NOT connected.** No broker link, no Tradovate API, no OIF files
+  written — the OIF preview is **dry-run text only**, and the front-month resolver is for display.
+- ❌ **Prop rules are modelled, not official.** Numbers are modelled from Tradeify's published rules
+  *as of Nov 2026* — **verify current rules in the Tradeify Help Center**.
 
 - ❌ **No real orders.** Nothing connects to a broker or exchange for trading. All execution is
   simulated.
