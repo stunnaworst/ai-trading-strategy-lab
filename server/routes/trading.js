@@ -11,6 +11,7 @@ import { audit } from '../store/audit.js';
 import { insertApproval } from '../store/db.js';
 import { riskState } from '../risk/riskManager.js';
 import { deployStrategy, tick, listDeployments } from '../services/demoTrading.js';
+import { preTradeCheck } from '../risk/propRules.js';
 
 export const tradingRouter = Router();
 
@@ -39,6 +40,23 @@ tradingRouter.get('/gate/:strategyId', (req, res) => {
       why: strat.why,
     },
     riskChecks: riskState(),
+    // Prop-rule pre-checks so approval is informed: this trade's risk vs the
+    // daily-loss remaining / trailing-drawdown cushion / consistency impact,
+    // plus any hard blocks (no-hedging, already-breached) — all demo-enforced.
+    propChecks: (() => {
+      const risk = run.indicators?.price && run.indicators?.atr14
+        ? state.risk.equity * 0.02 : 0; // approx risk-per-trade ($) for the warning
+      const pre = preTradeCheck({ side: 'long', symbol: run.symbol, riskAmount: risk });
+      return {
+        ok: pre.ok,
+        blocks: pre.blocks,
+        warnings: pre.warnings,
+        account: pre.snapshot?.account || null,
+        trailingCushion: pre.snapshot?.trailingDrawdown?.cushion ?? null,
+        dailyLossRemaining: pre.snapshot?.dailyLossLimit?.remaining ?? null,
+        consistency: pre.snapshot?.consistency?.note || null,
+      };
+    })(),
     votes: run.votes,
     consensus: run.consensus,
   });

@@ -120,6 +120,30 @@ db.exec(`
     key   TEXT PRIMARY KEY,
     value TEXT
   );
+
+  -- accounts: CONFIG-ONLY account / prop-challenge profiles (D9). NO broker
+  -- credentials are ever stored here (the broker-link fields are disabled in the
+  -- UI in Phase 1). Each row holds the prop-firm rule configuration that the
+  -- demo-enforced propRules engine reads. 'active' marks the single profile the
+  -- demo currently enforces (DEMO by default in Phase 1).
+  CREATE TABLE IF NOT EXISTS accounts (
+    id               TEXT PRIMARY KEY,       -- e.g. 'acct_1'
+    label            TEXT,                   -- human name
+    type             TEXT,                   -- DEMO | PROP_CHALLENGE | LIVE_FUNDED
+    firm             TEXT,                   -- 'Tradeify' | 'none'
+    plan             TEXT,                   -- 'Growth' | 'Lightning' | 'Select' | null
+    account_size     REAL,                   -- starting balance (USD)
+    trailing_max_dd  REAL,                   -- end-of-day trailing max drawdown (USD, off HWM)
+    daily_loss_limit REAL,                   -- daily loss limit (USD; null = none)
+    consistency_pct  REAL,                   -- payout consistency cap (fraction; null = none)
+    profit_target    REAL,                   -- eval profit target (USD; null = none)
+    flatten_by_et    TEXT,                   -- e.g. '16:45' ET hard flatten
+    rules            TEXT,                   -- JSON: {noHedging,tenSecondRule,minTradesPerWeek,...}
+    config           TEXT,                   -- JSON: extra config incl. DISABLED broker-link fields
+    active           INTEGER DEFAULT 0,      -- 1 = the profile the demo enforces now
+    status           TEXT,                   -- 'active' | 'configured' | 'locked'
+    created_at       TEXT
+  );
 `);
 
 // ---------------------------------------------------------------------------
@@ -179,6 +203,24 @@ const stmtGetMeta = db.prepare(`SELECT value FROM meta WHERE key = ?`);
 const stmtSetMeta = db.prepare(
   `INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 );
+
+const stmtUpsertAccount = db.prepare(`
+  INSERT INTO accounts
+    (id, label, type, firm, plan, account_size, trailing_max_dd, daily_loss_limit,
+     consistency_pct, profit_target, flatten_by_et, rules, config, active, status, created_at)
+  VALUES
+    (@id, @label, @type, @firm, @plan, @account_size, @trailing_max_dd, @daily_loss_limit,
+     @consistency_pct, @profit_target, @flatten_by_et, @rules, @config, @active, @status, @created_at)
+  ON CONFLICT(id) DO UPDATE SET
+    label=excluded.label, type=excluded.type, firm=excluded.firm, plan=excluded.plan,
+    account_size=excluded.account_size, trailing_max_dd=excluded.trailing_max_dd,
+    daily_loss_limit=excluded.daily_loss_limit, consistency_pct=excluded.consistency_pct,
+    profit_target=excluded.profit_target, flatten_by_et=excluded.flatten_by_et,
+    rules=excluded.rules, config=excluded.config, active=excluded.active, status=excluded.status
+`);
+const stmtSelectAccounts = db.prepare(`SELECT * FROM accounts ORDER BY rowid ASC`);
+const stmtClearActive = db.prepare(`UPDATE accounts SET active = 0`);
+const stmtSetActive = db.prepare(`UPDATE accounts SET active = 1 WHERE id = ?`);
 
 // ---------------------------------------------------------------------------
 //  AUDIT (append-only). No update/delete helpers exist by design.
@@ -338,6 +380,60 @@ export function getMeta(key) {
 }
 export function setMeta(key, value) {
   stmtSetMeta.run(key, String(value));
+}
+
+// ---------------------------------------------------------------------------
+//  ACCOUNTS (config-only prop/account profiles — D9). No credentials stored.
+// ---------------------------------------------------------------------------
+
+/** Insert or update one account profile (keyed by its string id). */
+export function saveAccount(a) {
+  stmtUpsertAccount.run({
+    id: a.id,
+    label: a.label ?? null,
+    type: a.type ?? null,
+    firm: a.firm ?? null,
+    plan: a.plan ?? null,
+    account_size: num(a.accountSize),
+    trailing_max_dd: num(a.trailingMaxDrawdown),
+    daily_loss_limit: num(a.dailyLossLimit),
+    consistency_pct: num(a.consistencyPct),
+    profit_target: num(a.profitTarget),
+    flatten_by_et: a.flattenByET ?? null,
+    rules: a.rules == null ? null : JSON.stringify(a.rules),
+    config: a.config == null ? null : JSON.stringify(a.config),
+    active: a.active ? 1 : 0,
+    status: a.status ?? null,
+    created_at: a.createdAt ?? new Date().toISOString(),
+  });
+}
+
+/** Load all account profiles as in-app objects (camelCase). */
+export function loadAccounts() {
+  return stmtSelectAccounts.all().map((r) => ({
+    id: r.id,
+    label: r.label,
+    type: r.type,
+    firm: r.firm,
+    plan: r.plan,
+    accountSize: r.account_size,
+    trailingMaxDrawdown: r.trailing_max_dd,
+    dailyLossLimit: r.daily_loss_limit,
+    consistencyPct: r.consistency_pct,
+    profitTarget: r.profit_target,
+    flattenByET: r.flatten_by_et,
+    rules: r.rules ? safeParse(r.rules) : {},
+    config: r.config ? safeParse(r.config) : {},
+    active: r.active === 1,
+    status: r.status,
+    createdAt: r.created_at,
+  }));
+}
+
+/** Mark exactly ONE account active (the profile the demo enforces). */
+export function setActiveAccount(id) {
+  stmtClearActive.run();
+  stmtSetActive.run(id);
 }
 
 // ---- tiny internal helpers -------------------------------------------------

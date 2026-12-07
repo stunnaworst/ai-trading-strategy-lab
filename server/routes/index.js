@@ -8,6 +8,8 @@ import { researchRouter } from './research.js';
 import { tradingRouter } from './trading.js';
 import { riskRouter } from './risk.js';
 import { auditRouter } from './audit.js';
+import { marketRouter } from './market.js';
+import { accountsRouter } from './accounts.js';
 
 export const apiRouter = Router();
 
@@ -19,3 +21,5 @@ apiRouter.use('/research', researchRouter);  // /api/research/*
 apiRouter.use('/trading', tradingRouter);    // /api/trading/*
 apiRouter.use('/risk', riskRouter);          // /api/risk/*
 apiRouter.use('/audit', auditRouter);        // /api/audit
+apiRouter.use('/market', marketRouter);      // /api/market/* (clock, internals, macro, kb, watch)
+apiRouter.use('/accounts', accountsRouter);  // /api/accounts/* (profiles, prop rules, NT preview)

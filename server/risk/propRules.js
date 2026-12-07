@@ -1,0 +1,398 @@
+// =============================================================================
+//  propRules.js — DEMO-ENFORCED prop-firm rule engine (D10).
+//
+//  This models the Tradeify rule set and ENFORCES it server-side on the DEMO
+//  simulated account (Phase 1 — no real orders). It reads the ACTIVE account
+//  profile (services/accounts.js) for the rule configuration and the live risk
+//  state + positions (store) for the current numbers, then reports status and
+//  applies breaches.
+//
+//  Rules modelled (amounts are modelled from Tradeify's published rules as of
+//  Nov 2026 — verify in the Tradeify Help Center):
+//    • TRAILING MAX DRAWDOWN — HARD breach. Trails the high-water mark (highest
+//      realized end-of-day balance). Enforced in real time against net
+//      liquidation value (equity + unrealized PnL). Touch = account FAIL: all
+//      demo positions flattened, trading halted.
+//    • DAILY LOSS LIMIT — SOFT breach. Hitting it ENDS the trading day (entries
+//      paused until the next session at 6:00 PM ET). Does not fail the account.
+//    • CONSISTENCY — reporting only. biggest-winning-day / total-net-profit must
+//      stay at or below the plan's consistency cap for a payout.
+//    • 10-SECOND RULE — reporting + per-trade flag. >50% of trades held >10s AND
+//      >50% of profit from those >10s trades.
+//    • FLATTEN BY 4:45 PM ET — auto-flatten open demo positions at/after the
+//      deadline (12:59 PM ET on early-close days handled by marketClock).
+//    • NO HEDGING — reject opening an opposing position in the same / correlated
+//      instrument (NQ <-> MNQ are treated as correlated).
+//
+//  Nothing here connects to a broker. It operates only on the simulated DEMO
+//  book so every rule is demonstrable end-to-end.
+// =============================================================================
+import { state } from '../store/store.js';
+import { getMeta, setMeta } from '../store/db.js';
+import { audit } from '../store/audit.js';
+import { getActiveAccount } from '../services/accounts.js';
+import { closeDemoPosition } from './riskManager.js';
+
+const TEN_SECONDS_MS = 10_000;
+
+// Instruments treated as correlated for the no-hedging rule (same underlying).
+const CORRELATION_GROUPS = [
+  ['NQ', 'MNQ', 'QQQ'],               // Nasdaq-100 futures + proxy ETF
+];
+
+// ---------------------------------------------------------------------------
+//  Small helpers
+// ---------------------------------------------------------------------------
+
+/** Rule configuration from the currently ACTIVE account profile. */
+export function ruleConfig() {
+  const acct = getActiveAccount();
+  if (!acct) return null;
+  return {
+    accountId: acct.id,
+    accountLabel: acct.label,
+    accountType: acct.type,
+    firm: acct.firm,
+    plan: acct.plan,
+    accountSize: acct.accountSize,
+    trailingMaxDrawdown: acct.trailingMaxDrawdown,
+    dailyLossLimit: acct.dailyLossLimit,
+    consistencyPct: acct.consistencyPct,
+    profitTarget: acct.profitTarget,
+    flattenByET: acct.flattenByET,
+    noHedging: acct.rules?.noHedging ?? true,
+    tenSecondRule: acct.rules?.tenSecondRule ?? true,
+    modelled: acct.config?.modelled ?? true,
+    rulesAsOf: acct.config?.rulesAsOf ?? 'Nov 2026',
+    verifyAt: acct.config?.verifyAt ?? 'Tradeify Help Center',
+  };
+}
+
+/** Sum of unrealized PnL across open demo positions. */
+function unrealizedTotal() {
+  return state.positions
+    .filter((p) => p.status === 'open')
+    .reduce((s, p) => s + (p.unrealizedPnl || 0), 0);
+}
+
+/** Net liquidation value = realized equity + unrealized PnL. */
+function netLiq() {
+  return state.risk.equity + unrealizedTotal();
+}
+
+/** The high-water mark (highest realized equity seen). Persisted in meta. */
+function highWaterMark() {
+  const stored = Number(getMeta('propHwm'));
+  if (Number.isFinite(stored) && stored > 0) return stored;
+  // First call: seed from the greater of account size / current equity.
+  const seed = Math.max(state.risk.equity || 0, state.risk.startOfDayEquity || 0);
+  setMeta('propHwm', seed);
+  return seed;
+}
+
+/** Raise the HWM when realized equity makes a new high. Call after closes. */
+export function updateHighWaterMark() {
+  const eq = state.risk.equity;
+  if (eq > highWaterMark()) setMeta('propHwm', eq);
+}
+
+/** Which correlation group a symbol belongs to (or [symbol] if standalone). */
+function correlatedWith(symbol) {
+  const up = String(symbol || '').toUpperCase();
+  for (const g of CORRELATION_GROUPS) if (g.includes(up)) return g;
+  return [up];
+}
+
+/** Trades (closed positions) grouped into per-ET-day net PnL for consistency. */
+function perDayProfit() {
+  const byDay = new Map();
+  for (const p of state.positions) {
+    if (p.status !== 'closed' || p.closedAt == null) continue;
+    const day = new Date(p.closedAt).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    byDay.set(day, (byDay.get(day) || 0) + (p.pnl || 0));
+  }
+  return byDay;
+}
+
+// ---------------------------------------------------------------------------
+//  10-second rule stats (reporting + per-trade flags)
+// ---------------------------------------------------------------------------
+function tenSecondStats() {
+  const closed = state.positions.filter((p) => p.status === 'closed' && p.openedAt && p.closedAt);
+  const total = closed.length;
+  const flags = [];
+  let over10 = 0;
+  let profitOver10 = 0;
+  let totalProfit = 0;
+  for (const p of closed) {
+    const holdMs = new Date(p.closedAt) - new Date(p.openedAt);
+    const isOver10 = holdMs >= TEN_SECONDS_MS;
+    if (isOver10) { over10 += 1; if ((p.pnl || 0) > 0) profitOver10 += p.pnl; }
+    else {
+      flags.push({ id: p.id, symbol: p.symbol, holdSeconds: +(holdMs / 1000).toFixed(1), pnl: p.pnl });
+    }
+    if ((p.pnl || 0) > 0) totalProfit += p.pnl;
+  }
+  const pctTradesOver10 = total ? over10 / total : 1;
+  const pctProfitOver10 = totalProfit > 0 ? profitOver10 / totalProfit : 1;
+  const ok = pctTradesOver10 >= 0.5 && pctProfitOver10 >= 0.5;
+  return {
+    totalTrades: total,
+    tradesOver10s: over10,
+    pctTradesOver10s: +(pctTradesOver10 * 100).toFixed(1),
+    pctProfitFromOver10s: +(pctProfitOver10 * 100).toFixed(1),
+    ok,
+    subTenSecondTrades: flags,
+    note: total === 0
+      ? 'No closed trades yet — 10-second rule not yet applicable.'
+      : (ok ? 'Passing the 10-second rule.' : 'FLAG: too many sub-10s trades or too much profit from them.'),
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  Consistency stats (reporting only)
+// ---------------------------------------------------------------------------
+function consistencyStats(cfg) {
+  const byDay = perDayProfit();
+  let totalNet = 0;
+  let biggestDay = 0;
+  for (const v of byDay.values()) {
+    totalNet += v;
+    if (v > biggestDay) biggestDay = v;
+  }
+  const cap = cfg.consistencyPct; // may be null (no rule, e.g. funded Select)
+  const ratio = totalNet > 0 ? biggestDay / totalNet : 0;
+  const eligible = cap == null ? true : (totalNet <= 0 ? false : ratio <= cap);
+  return {
+    applicable: cap != null,
+    capPct: cap == null ? null : +(cap * 100).toFixed(0),
+    biggestWinningDay: +biggestDay.toFixed(2),
+    totalNetProfit: +totalNet.toFixed(2),
+    biggestDayPct: totalNet > 0 ? +(ratio * 100).toFixed(1) : 0,
+    payoutEligible: eligible,
+    note: cap == null
+      ? 'No consistency rule on this profile.'
+      : (totalNet <= 0
+        ? 'No net profit yet — consistency not yet applicable.'
+        : (eligible
+          ? `OK: biggest day is ${(ratio * 100).toFixed(1)}% of total (cap ${(cap * 100).toFixed(0)}%).`
+          : `NOT payout-eligible: biggest day ${(ratio * 100).toFixed(1)}% exceeds ${(cap * 100).toFixed(0)}% cap.`)),
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  Full live rule status (read-only snapshot for UI / gate / route)
+// ---------------------------------------------------------------------------
+export function evaluateRules() {
+  const cfg = ruleConfig();
+  if (!cfg) return { ok: false, error: 'No active account profile.' };
+
+  const hwm = highWaterMark();
+  const nl = netLiq();
+  const unreal = unrealizedTotal();
+  const trailingFloor = hwm - (cfg.trailingMaxDrawdown || 0);
+  const trailingCushion = nl - trailingFloor;
+  const trailingBreached = cfg.trailingMaxDrawdown != null && nl <= trailingFloor;
+
+  const dayPnl = (state.risk.equity - state.risk.startOfDayEquity) + unreal;
+  const dllRemaining = cfg.dailyLossLimit == null ? null : cfg.dailyLossLimit + dayPnl; // dayPnl is negative when losing
+  const dllBreached = cfg.dailyLossLimit != null && dayPnl <= -cfg.dailyLossLimit;
+
+  const ten = cfg.tenSecondRule ? tenSecondStats() : { applicable: false, ok: true, note: '10-second rule off.' };
+  const consistency = consistencyStats(cfg);
+
+  // Open-position hedging snapshot.
+  const openSides = state.positions
+    .filter((p) => p.status === 'open')
+    .map((p) => ({ symbol: p.symbol, side: p.side }));
+
+  return {
+    ok: true,
+    account: {
+      id: cfg.accountId, label: cfg.accountLabel, type: cfg.accountType,
+      firm: cfg.firm, plan: cfg.plan, size: cfg.accountSize,
+    },
+    modelled: cfg.modelled, rulesAsOf: cfg.rulesAsOf, verifyAt: cfg.verifyAt,
+    netLiq: +nl.toFixed(2),
+    equity: +state.risk.equity.toFixed(2),
+    unrealized: +unreal.toFixed(2),
+    halted: state.risk.halted,
+    haltReason: state.risk.haltReason,
+    trailingDrawdown: {
+      limit: cfg.trailingMaxDrawdown,
+      highWaterMark: +hwm.toFixed(2),
+      floor: +trailingFloor.toFixed(2),
+      cushion: +trailingCushion.toFixed(2),
+      breached: trailingBreached,
+      severity: 'HARD',
+      note: trailingBreached
+        ? 'HARD BREACH: net-liq touched the trailing drawdown floor — account failed.'
+        : `Cushion $${trailingCushion.toFixed(0)} above the trailing floor.`,
+    },
+    dailyLossLimit: {
+      limit: cfg.dailyLossLimit,
+      dayPnl: +dayPnl.toFixed(2),
+      remaining: dllRemaining == null ? null : +dllRemaining.toFixed(2),
+      breached: dllBreached,
+      severity: 'SOFT',
+      note: cfg.dailyLossLimit == null
+        ? 'No daily loss limit on this profile.'
+        : (dllBreached
+          ? 'SOFT BREACH: daily loss limit hit — entries paused until the next session (6:00 PM ET).'
+          : `$${(dllRemaining ?? 0).toFixed(0)} of daily loss budget remaining.`),
+    },
+    consistency,
+    tenSecondRule: ten,
+    flatten: { byET: cfg.flattenByET, note: `All positions auto-flattened at ${cfg.flattenByET} ET.` },
+    noHedging: { enabled: cfg.noHedging, openPositions: openSides },
+  };
+}
+
+// ---------------------------------------------------------------------------
+//  Pre-trade check — called by the approval gate & before opening a demo trade.
+//  Returns { ok, blocks:[], warnings:[], snapshot } so approval is informed.
+// ---------------------------------------------------------------------------
+export function preTradeCheck({ side = 'long', symbol, riskAmount = 0 } = {}) {
+  const status = evaluateRules();
+  if (!status.ok) return { ok: true, blocks: [], warnings: [], snapshot: null };
+
+  const blocks = [];
+  const warnings = [];
+
+  // Already failed / halted?
+  if (status.trailingDrawdown.breached) {
+    blocks.push('Trailing max drawdown already breached (account failed) — no new trades.');
+  }
+  if (status.dailyLossLimit.breached) {
+    blocks.push('Daily loss limit hit (soft breach) — entries paused until the next session.');
+  }
+
+  // No-hedging: block an opposing side in a correlated instrument.
+  if (status.noHedging.enabled && symbol) {
+    const group = correlatedWith(symbol);
+    for (const pos of status.noHedging.openPositions) {
+      if (group.includes(String(pos.symbol).toUpperCase()) && pos.side !== side) {
+        blocks.push(`No-hedging: an open ${pos.side.toUpperCase()} ${pos.symbol} conflicts with a new ${side.toUpperCase()} ${symbol}.`);
+      }
+    }
+  }
+
+  // Risk-vs-remaining-budget warnings (informational for the gate).
+  if (status.dailyLossLimit.limit != null && riskAmount > 0) {
+    const rem = status.dailyLossLimit.remaining ?? 0;
+    if (riskAmount > rem) {
+      warnings.push(`This trade risks $${riskAmount.toFixed(0)} but only $${rem.toFixed(0)} of the daily loss limit remains.`);
+    }
+  }
+  if (status.trailingDrawdown.limit != null && riskAmount > 0) {
+    if (riskAmount > status.trailingDrawdown.cushion) {
+      warnings.push(`This trade risks $${riskAmount.toFixed(0)} but the trailing-drawdown cushion is only $${status.trailingDrawdown.cushion.toFixed(0)}.`);
+    }
+  }
+  if (!status.consistency.payoutEligible && status.consistency.applicable) {
+    warnings.push(`Consistency: ${status.consistency.note}`);
+  }
+
+  return { ok: blocks.length === 0, blocks, warnings, snapshot: status };
+}
+
+// ---------------------------------------------------------------------------
+//  Real-time enforcement — called from the demo tick after mark-to-market.
+//  Applies the HARD trailing-drawdown breach and the SOFT daily-loss breach.
+// ---------------------------------------------------------------------------
+export function enforceRealtime() {
+  const cfg = ruleConfig();
+  if (!cfg) return [];
+  const events = [];
+
+  // Keep the HWM current with realized gains.
+  updateHighWaterMark();
+
+  const unreal = unrealizedTotal();
+  const nl = state.risk.equity + unreal;
+  const hwm = highWaterMark();
+
+  // --- HARD: trailing max drawdown -------------------------------------
+  if (cfg.trailingMaxDrawdown != null && !trailingAlreadyFailed()) {
+    const floor = hwm - cfg.trailingMaxDrawdown;
+    if (nl <= floor) {
+      const closed = flattenAll('trailing-drawdown-HARD-breach');
+      state.risk.halted = true;
+      state.risk.haltReason = 'trailing-drawdown-FAIL';
+      state.risk.agentsEnabled = false;
+      setMeta('propTrailingFailed', '1');
+      const line = `TRAILING MAX DRAWDOWN HARD BREACH: net-liq $${nl.toFixed(0)} <= floor $${floor.toFixed(0)} `
+        + `(HWM $${hwm.toFixed(0)} − $${cfg.trailingMaxDrawdown}). Account FAILED; ${closed} position(s) flattened.`;
+      audit('propRules', line, { netLiq: +nl.toFixed(2), floor: +floor.toFixed(2), hwm: +hwm.toFixed(2) }, 'propRules');
+      events.push({ rule: 'trailingDrawdown', severity: 'HARD', message: line });
+    }
+  }
+
+  // --- SOFT: daily loss limit ------------------------------------------
+  if (cfg.dailyLossLimit != null) {
+    const dayPnl = (state.risk.equity - state.risk.startOfDayEquity) + unreal;
+    if (dayPnl <= -cfg.dailyLossLimit && state.risk.haltReason !== 'prop-daily-loss-soft'
+        && state.risk.haltReason !== 'trailing-drawdown-FAIL') {
+      state.risk.halted = true;
+      state.risk.haltReason = 'prop-daily-loss-soft';
+      const line = `DAILY LOSS LIMIT SOFT BREACH: day PnL $${dayPnl.toFixed(0)} <= −$${cfg.dailyLossLimit}. `
+        + 'Entries paused until the next session (6:00 PM ET). Account not failed.';
+      audit('propRules', line, { dayPnl: +dayPnl.toFixed(2), limit: cfg.dailyLossLimit }, 'propRules');
+      events.push({ rule: 'dailyLossLimit', severity: 'SOFT', message: line });
+    }
+  }
+
+  return events;
+}
+
+/** Has the trailing drawdown already failed this account? (persisted) */
+function trailingAlreadyFailed() {
+  return getMeta('propTrailingFailed') === '1';
+}
+
+// ---------------------------------------------------------------------------
+//  Flatten-by-deadline — called from the watch loop with the current session.
+//  Auto-flattens open demo positions at/after the flatten time.
+// ---------------------------------------------------------------------------
+export function enforceFlatten(session) {
+  if (!session) return { flattened: 0 };
+  // marketClock exposes minutesToFlatten (<=0 means we're past the deadline)
+  // and isOpen. Only act when there are open positions and the deadline passed.
+  const past = session.minutesToFlatten != null && session.minutesToFlatten <= 0;
+  const openCount = state.positions.filter((p) => p.status === 'open').length;
+  if (!past || openCount === 0) return { flattened: 0 };
+
+  const closed = flattenAll('flatten-by-deadline');
+  const line = `FLATTEN-BY-${session.flattenByET || '16:45'} ET: auto-flattened ${closed} open demo position(s) at the deadline.`;
+  audit('propRules', line, { flattenByET: session.flattenByET, closed }, 'propRules');
+  return { flattened: closed };
+}
+
+/** Close every open demo position at its last mark (or entry if unmarked). */
+function flattenAll(reason) {
+  const open = state.positions.filter((p) => p.status === 'open');
+  let n = 0;
+  for (const p of open) {
+    const px = p.lastPrice ?? p.entry;
+    const r = closeDemoPosition(p.id, px, reason);
+    if (r.ok) n += 1;
+  }
+  return n;
+}
+
+/**
+ * Reset the prop-rule state for a fresh demo run (clears HWM + fail flag and
+ * the soft-breach halt). Used by the "reset" control so the engine can be
+ * demonstrated repeatedly.
+ */
+export function resetPropRules() {
+  setMeta('propHwm', Math.max(state.risk.equity || 0, state.risk.startOfDayEquity || 0));
+  setMeta('propTrailingFailed', '0');
+  if (state.risk.haltReason === 'prop-daily-loss-soft' || state.risk.haltReason === 'trailing-drawdown-FAIL') {
+    state.risk.halted = false;
+    state.risk.haltReason = null;
+    state.risk.agentsEnabled = true;
+  }
+  audit('propRules', 'Prop-rule state reset (HWM re-seeded, fail flag cleared).', {}, 'user');
+  return evaluateRules();
+}

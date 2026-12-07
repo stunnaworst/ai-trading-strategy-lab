@@ -12,6 +12,7 @@ import { audit } from '../store/audit.js';
 import {
   openDemoPosition, closeDemoPosition, markToMarket, canTrade, enforceDailyLossLimit,
 } from '../risk/riskManager.js';
+import { preTradeCheck, enforceRealtime } from '../risk/propRules.js';
 
 // Deterministic-ish price walk per symbol (seeded by a counter for visible motion).
 const lastPrices = new Map(); // symbol -> price
@@ -29,6 +30,10 @@ export function deployStrategy({ strategyId, approvedBy = 'user' }) {
 
   const gate = canTrade();
   if (!gate.ok) return { ok: false, error: `Risk engine blocked deployment: ${gate.reason}` };
+
+  // Prop-rule pre-trade check (no-hedging + halted/soft/hard breach guard).
+  const pre = preTradeCheck({ side: 'long', symbol: run.symbol });
+  if (!pre.ok) return { ok: false, error: `Prop rules blocked deployment: ${pre.blocks.join(' ')}` };
 
   const entryPrice = run.indicators?.price;
   const atrValue = run.indicators?.atr14;
@@ -94,6 +99,9 @@ export function tick() {
   }
 
   enforceDailyLossLimit();
+  // Prop-rule real-time enforcement: trailing-DD HARD breach + daily-loss SOFT
+  // breach, evaluated against net-liq (incl. unrealized) after mark-to-market.
+  enforceRealtime();
   return {
     positions: state.positions.slice(-20),
     prices: Object.fromEntries(Object.entries(priceMap).map(([k, v]) => [k, +v.toFixed(2)])),

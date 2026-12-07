@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import { config, PUBLIC_DIR, CACHE_DIR, UPLOAD_DIR } from './config.js';
 import { apiRouter } from './routes/index.js';
 import { audit } from './store/audit.js';
+import { startWatchLoop } from './services/watchLoop.js';
+import { ensureSeedAccounts } from './services/accounts.js';
 
 // Ensure runtime data directories exist.
 for (const dir of [CACHE_DIR, UPLOAD_DIR]) fs.mkdirSync(dir, { recursive: true });
@@ -46,4 +48,11 @@ app.listen(config.port, config.host, () => {
   audit('system', `Server started on http://${config.host}:${config.port} (Phase 1 / DEMO)`);
   console.log(`\n  AI Trading Strategy Lab — Phase 1 (DEMO)`);
   console.log(`  Listening on http://${config.host}:${config.port}\n`);
+  // Seed the account / prop-challenge profiles on first boot (D9). Idempotent:
+  // runs only when the accounts table is empty. Must run after store hydration
+  // so nextId() is available.
+  try { ensureSeedAccounts(); } catch (e) { console.error('Account seed failed:', e.message); }
+  // Start the "constantly watching" background loop (B6). It adapts its cadence
+  // to the ET session and audits notable market changes.
+  startWatchLoop();
 });
