@@ -15,7 +15,7 @@ import {
 import { refreshAudit, wireAudit } from './audit.js';
 import { renderModes } from './modes.js';
 import { startClock } from './clock.js';
-import { startWatchPanel } from './watch.js';
+import { startWatchPanel } from './watch.js?v=2';  // ?v bumped: watch.js changed (news-guard banner)
 import { renderAccounts } from './accounts.js';
 
 let currentResult = null;

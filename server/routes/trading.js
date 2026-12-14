@@ -12,6 +12,7 @@ import { insertApproval } from '../store/db.js';
 import { riskState } from '../risk/riskManager.js';
 import { deployStrategy, tick, listDeployments } from '../services/demoTrading.js';
 import { preTradeCheck } from '../risk/propRules.js';
+import { evaluateNewsGuard } from '../services/newsGuard.js';
 
 export const tradingRouter = Router();
 
@@ -40,6 +41,29 @@ tradingRouter.get('/gate/:strategyId', (req, res) => {
       why: strat.why,
     },
     riskChecks: riskState(),
+    // News-guard gate (skill Step 1) — a HARD block on new demo entries, shown
+    // here so the user sees it BEFORE approving. The actual block is enforced in
+    // deployStrategy(). Basis is ILLUSTRATIVE/APPROXIMATE, not a real red-folder feed.
+    newsGuard: (() => {
+      const ng = evaluateNewsGuard();
+      return {
+        tradeAllowed: ng.tradeAllowed,          // 'YES' | 'NO'
+        blockNewEntries: ng.blockNewEntries,
+        reason: ng.reason,
+        window: ng.window,
+        events: ng.events,
+        basis: ng.basis,
+      };
+    })(),
+    // The run's data-source honesty label: a SYNTHETIC run is refused on deploy
+    // (skill Step 4), surfaced here so the gate can warn before approval.
+    dataGuard: {
+      dataSource: run.dataSource,
+      willBlock: run.dataSource === 'synthetic',
+      note: run.dataSource === 'synthetic'
+        ? 'This run used SYNTHETIC (fallback) data — deployment will be REFUSED (no new entries on synthetic data).'
+        : 'Run used REAL (Yahoo) data.',
+    },
     // Prop-rule pre-checks so approval is informed: this trade's risk vs the
     // daily-loss remaining / trailing-drawdown cushion / consistency impact,
     // plus any hard blocks (no-hedging, already-breached) — all demo-enforced.

@@ -53,6 +53,27 @@ function render(w) {
     ]),
   ]));
 
+  // ---- News-guard gate + Trade-allowed banner (skill Steps 1 & 6) ----------
+  // HARD gate on NEW demo entries. Calendar basis is ILLUSTRATIVE/APPROXIMATE
+  // (not a real Forex Factory red-folder feed) — labelled as such.
+  const ng = w.newsGuard;
+  if (ng) {
+    const allowed = ng.tradeAllowed === 'YES';
+    root.append(el('div', { class: `watch-block news-guard ${allowed ? 'ng-ok' : 'ng-block'}` }, [
+      el('div', { class: 'section-label' }, [
+        'News guard ',
+        el('span', { class: `tag ${allowed ? 'tag-real' : 'tag-synthetic'}` },
+          `TRADE ALLOWED: ${ng.tradeAllowed}`),
+        el('span', { class: 'tag tag-demo' }, 'ILLUSTRATIVE CALENDAR'),
+      ]),
+      el('p', { class: 'hint' }, ng.reason || ''),
+      ng.window
+        ? el('p', { class: 'hint' }, `No-trade window (approx): ${ng.window.startET} – ${ng.window.endET}.`)
+        : null,
+      el('p', { class: 'hint' }, 'Basis: approximate recurring windows, NOT a real red-folder feed. Decision support only — not financial advice.'),
+    ]));
+  }
+
   // ---- Breadth internals (DEMO proxy) --------------------------------------
   const b = w.breadth || {};
   root.append(el('div', { class: 'watch-block' }, [

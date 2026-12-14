@@ -56,3 +56,36 @@ export const UNIVERSE = [
   { symbol: 'NFLX', label: 'Netflix Inc. (NASDAQ)', kind: 'equity', source: 'yahoo' },
   { symbol: 'QQQ', label: 'Invesco QQQ Trust — Nasdaq-100 ETF (NASDAQ)', kind: 'etf', source: 'yahoo' },
 ];
+
+// =============================================================================
+//  NEWS_GUARD — the "red-folder" no-trade window config (market-data-news-guard
+//  skill, Step 1). EDITABLE. The server-side gate in services/newsGuard.js reads
+//  these values to decide when NEW demo entries are blocked and when open demo
+//  positions must be flattened around high-impact news.
+//
+//  HONESTY NOTE: Phase 1 has NO real Forex Factory red-folder feed and no keyed
+//  economic-calendar API. The gate derives its windows from the APPROXIMATE
+//  recurring event times in services/macro.js (RECURRING_EVENTS), so every
+//  output is clearly labelled ILLUSTRATIVE/APPROXIMATE — it must never be read
+//  as a real red-folder calendar. Only the American (ET) session is evaluated in
+//  Phase 1; the Asian-session fields below are declared for completeness but are
+//  NOT yet wired into a clock (deferred — see README / skill Step 1).
+// =============================================================================
+export const NEWS_GUARD = {
+  // Currencies whose HIGH-impact events block the American session.
+  americanCurrencies: ['USD'],
+  // Currencies whose HIGH-impact events would block the Asian session.
+  // (Declared only in Phase 1; add 'AUD','NZD' to also cover the Sydney session.)
+  asianCurrencies: ['JPY', 'CNY'],
+  // Session opens (real IANA time zones so daylight saving is handled — never
+  // hard-code UTC offsets). American open drives NQ; Asian open = Tokyo.
+  americanOpen: { tz: 'America/New_York', time: '09:30' },
+  asianOpen: { tz: 'Asia/Tokyo', time: '09:00' },
+  // Stay out until this many minutes AFTER the last red event in the session.
+  minutesAfterNews: 60,
+  // Be flat this many minutes BEFORE the window starts (pre-release buffer).
+  flattenBufferMinutes: 5,
+  // FAIL CLOSED: if the calendar can't be read (or sources disagree), block.
+  // Missing data never means it's safe to trade.
+  failClosed: true,
+};

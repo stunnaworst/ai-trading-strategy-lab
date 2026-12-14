@@ -354,18 +354,36 @@ function trailingAlreadyFailed() {
 //  Flatten-by-deadline — called from the watch loop with the current session.
 //  Auto-flattens open demo positions at/after the flatten time.
 // ---------------------------------------------------------------------------
-export function enforceFlatten(session) {
+export function enforceFlatten(session, opts = {}) {
+  const openCount = state.positions.filter((p) => p.status === 'open').length;
+  if (openCount === 0) return { flattened: 0 };
+
+  // --- Trigger 1: news-guard no-trade window requires flat (skill Step 1) ----
+  // "Have no open trades. Flatten every position ... by window_start." When the
+  // watch loop passes a blocking news-guard result, flatten regardless of the
+  // 16:45 deadline. Basis is ILLUSTRATIVE/APPROXIMATE (not a real red-folder feed).
+  const ng = opts.newsGuard || null;
+  if (ng && ng.flattenRequired) {
+    const closed = flattenAll('news-guard-flatten');
+    if (closed > 0) {
+      const line = `NEWS-GUARD FLATTEN: auto-flattened ${closed} open demo position(s) — inside the no-trade window `
+        + `${ng.window ? `${ng.window.startET}–${ng.window.endET}` : '(fail-closed)'}. Basis: ${ng.basis || 'ILLUSTRATIVE/APPROXIMATE'}.`;
+      audit('news-guard', line, { window: ng.window, closed, source: ng.basis }, 'news-guard');
+      return { flattened: closed, reason: 'news-guard' };
+    }
+  }
+
+  // --- Trigger 2 (existing): flatten-by deadline (e.g. 16:45 ET) -------------
   if (!session) return { flattened: 0 };
   // marketClock exposes minutesToFlatten (<=0 means we're past the deadline)
   // and isOpen. Only act when there are open positions and the deadline passed.
   const past = session.minutesToFlatten != null && session.minutesToFlatten <= 0;
-  const openCount = state.positions.filter((p) => p.status === 'open').length;
-  if (!past || openCount === 0) return { flattened: 0 };
+  if (!past) return { flattened: 0 };
 
   const closed = flattenAll('flatten-by-deadline');
   const line = `FLATTEN-BY-${session.flattenByET || '16:45'} ET: auto-flattened ${closed} open demo position(s) at the deadline.`;
   audit('propRules', line, { flattenByET: session.flattenByET, closed }, 'propRules');
-  return { flattened: closed };
+  return { flattened: closed, reason: 'deadline' };
 }
 
 /** Close every open demo position at its last mark (or entry if unmarked). */

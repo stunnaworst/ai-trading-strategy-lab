@@ -21,6 +21,7 @@ them, and this README documents exactly what they will require.
 - [Project structure](#project-structure)
 - [Phase 1 feature map](#phase-1-feature-map)
 - [Honesty labels](#honesty-labels)
+- [News guard (market-data-news-guard skill)](#news-guard-market-data-news-guard-skill-phase-1-subset)
 - [Risk controls (enforced server-side)](#risk-controls-enforced-server-side)
 - [Modes](#modes)
 - [Security](#security)
@@ -206,6 +207,9 @@ ai-trading-strategy-lab/
 | Custom SVG research map | `public/js/researchMap.js` | ✅ Working |
 | Approval gate (summary + risk + votes → approve/reject) | `routes/trading.js`, `public/js/trading.js` | ✅ Working |
 | Demo trade execution + live PnL ticks | `services/demoTrading.js` | ✅ Working |
+| **News-guard gate** (HARD block on new demo entries in the no-trade window; fail-closed) | `services/newsGuard.js`, `config.js` `NEWS_GUARD` | ✅ Working — calendar basis is **ILLUSTRATIVE/APPROXIMATE** (not a real red-folder feed) |
+| **Fail-closed synthetic-data block** (no new demo entry when sizing OHLCV is synthetic) | `services/demoTrading.js` | ✅ Working |
+| **Step-6 decision-support output** (`tradeAllowed: YES/NO`, sources, disagreements, facts/opinions, citations, confidence) | `services/decisionSupport.js` | ✅ Working — single-source (Yahoo) + ILLUSTRATIVE calendar, confidence capped low by design |
 | Server-side risk controls (see below) | `risk/riskManager.js` | ✅ Working |
 | Append-only audit log | `store/audit.js` | ✅ Working |
 | Durable SQLite persistence (survives restarts) | `store/db.js`, `store/store.js` | ✅ Working |
@@ -332,6 +336,38 @@ weight the confluence score, and each strategy card shows `x/7`, the per-check d
   the UI polls (`GET /api/market/watch`) and **audits notable changes** (session flips, bias flips,
   new NQ-mover flags, approaching high-impact windows).
 
+## News guard (market-data-news-guard skill, Phase-1 subset)
+
+Adopts the `market-data-news-guard` skill (`server/knowledge/11_market_data_news_guard.md`) for the
+parts that are feasible with **no new API keys, demo/dry-run only**:
+
+- **Config** — an editable `NEWS_GUARD` object in `server/config.js` (American/Asian currencies &
+  opens, `minutesAfterNews: 60`, `flattenBufferMinutes: 5`, `failClosed: true`), each field commented.
+- **Gate** (`server/services/newsGuard.js`, skill Step 1) — computes a **no-trade window**:
+  `window_start = (first red event − flattenBufferMinutes)` … `window_end = (last red event +
+  minutesAfterNews)`. Inside it, new demo entries are **HARD-blocked** and a flatten is required. It
+  **fails CLOSED**: if the calendar is unavailable, it blocks.
+- **Where it's wired as a HARD gate:**
+  - `deployStrategy()` (`services/demoTrading.js`) — refuses to open a new demo position inside the
+    window *and* refuses when the run's sizing OHLCV is `synthetic` (skill Step 4).
+  - The approval gate (`GET /api/trading/gate/:strategyId`) surfaces `newsGuard` + `dataGuard` so you
+    see the block **before** approving.
+  - The watch loop (`services/watchLoop.js`) calls `enforceFlatten(session, { newsGuard })` and audits
+    every window open/close transition.
+- **Step-6 decision support** (`services/decisionSupport.js`) — a structured object in the watch
+  snapshot (`GET /api/market/watch`) with per-source summaries, disagreements, facts-vs-opinions,
+  citations, a confidence value, an explicit **`tradeAllowed: 'YES' | 'NO'`**, and a "not enough
+  reliable information" state. The watch panel shows a green/red **TRADE ALLOWED** banner.
+
+> ⚠️ **Honesty caveat — the calendar basis is `ILLUSTRATIVE/APPROXIMATE`.** The only event source is
+> the built-in recurring windows in `macro.js` (approx. **08:30 ET** data + **14:00 ET** FOMC), **not a
+> real Forex Factory red-folder feed**. The default weekday window is therefore ~**08:25–15:00 ET**
+> (intentionally wide / conservative / fail-closed). This is **decision support, not financial advice**,
+> and every output/audit entry labels the basis as such. **Deferred** (needs keys/more work): a real
+> economic-calendar feed, multi-source news dedupe/credibility/agreement, primary-vs-backup price
+> cross-check & staleness, and the **Asian session** (declared in config but **not yet evaluated** —
+> `marketClock.js` has no Asian clock).
+
 ## Prop-rules engine (demo-enforced)
 
 `server/risk/propRules.js` models the **Tradeify** rule set and enforces it server-side on the DEMO
@@ -395,6 +431,10 @@ Being explicit, because honesty is the point of this app:
 - ❌ **No ML / LLM "AI".** The "agents" are deterministic, inspectable heuristics — intentionally,
   so every decision is explainable and editable. (Real model integration is a later option.)
 - ❌ **Sentiment is a demo lexicon**, labelled `ILLUSTRATIVE` — not a production signal.
+- ❌ **News guard uses an APPROXIMATE calendar**, not a real Forex Factory red-folder feed. No
+  multi-source news dedupe/credibility/agreement, no primary-vs-backup price cross-check/staleness,
+  and the **Asian session is declared in config but not evaluated** (no Asian clock). See the
+  [News guard](#news-guard-market-data-news-guard-skill-phase-1-subset) section.
 
 ---
 

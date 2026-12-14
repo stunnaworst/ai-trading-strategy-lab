@@ -20,6 +20,8 @@ import { computeInternals } from './internals.js';
 import { getMacroContext } from './macro.js';
 import { audit } from '../store/audit.js';
 import { enforceFlatten } from '../risk/propRules.js';
+import { evaluateNewsGuard, auditNewsGuardTransition } from './newsGuard.js';
+import { buildDecisionSupport } from './decisionSupport.js';
 
 // Cadence by session (ms). Faster only when it matters.
 const CADENCE = {
@@ -36,7 +38,7 @@ let running = false;
 let ticks = 0;
 
 // Remembered state for change detection across ticks.
-const prev = { session: null, subPhase: null, marketBias: null, flagged: new Set(), tilt: null };
+const prev = { session: null, subPhase: null, marketBias: null, flagged: new Set(), tilt: null, newsBlock: null };
 
 /** The latest snapshot (may be null until the first tick completes). */
 export function getWatchSnapshot() {
@@ -71,12 +73,35 @@ async function tick() {
 
   const marketBias = deriveBias(internals, macro);
 
-  // Prop-rule flatten-by-deadline: auto-flatten open demo positions at/after the
-  // account's flatten time (e.g. 4:45 PM ET). Audited inside enforceFlatten().
+  // News guard (skill Step 1) — evaluate the red-folder no-trade window for now.
+  // Basis is ILLUSTRATIVE/APPROXIMATE (not a real Forex Factory feed).
+  let newsGuard = null;
+  try { newsGuard = evaluateNewsGuard(); } catch (e) { newsGuard = null; }
+
+  // Prop-rule flatten: (1) inside a news-guard window → flatten regardless of
+  // deadline; (2) past the account's flatten time (e.g. 16:45 ET). Audited
+  // inside enforceFlatten().
   try {
-    const f = enforceFlatten(session);
-    if (f.flattened > 0) notable.push(`Auto-flattened ${f.flattened} position(s) at the ${session.flattenByET} ET deadline.`);
+    const f = enforceFlatten(session, { newsGuard });
+    if (f.flattened > 0) {
+      notable.push(f.reason === 'news-guard'
+        ? `NEWS-GUARD flattened ${f.flattened} demo position(s) (inside the no-trade window, ILLUSTRATIVE calendar).`
+        : `Auto-flattened ${f.flattened} position(s) at the ${session.flattenByET} ET deadline.`);
+    }
   } catch (e) { /* never let enforcement crash the watch loop */ }
+
+  // News-guard WINDOW logging → record the initial state once at startup, then
+  // only on an open/close transition (so the audit log captures every window
+  // without being spammed on every poll).
+  if (newsGuard) {
+    const blockNow = !!newsGuard.blockNewEntries;
+    if (prev.newsBlock === null) {
+      auditNewsGuardTransition(newsGuard, blockNow); // initial window state
+    } else if (prev.newsBlock !== blockNow) {
+      notable.push(auditNewsGuardTransition(newsGuard, blockNow));
+    }
+    prev.newsBlock = blockNow;
+  }
 
   // --- Change detection → audit notable changes --------------------------
   // 1. Session phase change (e.g. PRE-MARKET → OPEN).
@@ -167,6 +192,23 @@ async function tick() {
       })),
       nextHighImpact: macro.calendar?.nextHighImpact || null,
     },
+    // News-guard gate (skill Step 1) — HARD gate on new demo entries. The
+    // calendar basis is ILLUSTRATIVE/APPROXIMATE, not a real red-folder feed.
+    newsGuard: newsGuard ? {
+      tradeAllowed: newsGuard.tradeAllowed,          // 'YES' | 'NO'
+      blockNewEntries: newsGuard.blockNewEntries,
+      flattenRequired: newsGuard.flattenRequired,
+      inWindow: newsGuard.inWindow,
+      window: newsGuard.window,
+      events: newsGuard.events,
+      reason: newsGuard.reason,
+      basis: newsGuard.basis,
+      calendarAvailable: newsGuard.calendarAvailable,
+    } : null,
+    // Step-6 structured decision support (explicit tradeAllowed YES/NO,
+    // facts-vs-opinions, disagreements, confidence, not-enough-info). Built from
+    // existing data only, each field labelled with its true (single-source) basis.
+    decisionSupport: buildDecisionSupport({ newsGuard, macro, internals, session }),
     notable,
   };
 

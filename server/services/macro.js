@@ -219,4 +219,7 @@ export function lastMacro() {
   return cache;
 }
 
-export { MEGA_CAPS };
+// RECURRING_EVENTS is exported so the news-guard gate (services/newsGuard.js)
+// can compute its no-trade window from the same APPROXIMATE calendar. These are
+// recurring time-of-day windows, NOT real red-folder release dates.
+export { MEGA_CAPS, RECURRING_EVENTS };

@@ -451,6 +451,10 @@ select, input[type="url"], input[type="text"] {
   border: 1px solid var(--border-soft); border-radius: 10px;
   padding: 12px 14px; background: var(--surface);
 }
+/* News-guard banner (skill Steps 1 & 6) — green = trade allowed, red = blocked. */
+.watch-block.news-guard { border-width: 1px; }
+.watch-block.ng-ok { border-color: rgba(40,192,138,.5); background: rgba(40,192,138,.07); }
+.watch-block.ng-block { border-color: rgba(255,122,89,.55); background: rgba(255,122,89,.09); }
 .section-label.sub { margin-top: 10px; font-size: 11px; opacity: .85; }
 .watch-metrics { display: flex; flex-wrap: wrap; gap: 18px; margin: 8px 0; }
 .watch-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }

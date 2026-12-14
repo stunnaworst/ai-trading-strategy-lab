@@ -13,6 +13,7 @@ import {
   openDemoPosition, closeDemoPosition, markToMarket, canTrade, enforceDailyLossLimit,
 } from '../risk/riskManager.js';
 import { preTradeCheck, enforceRealtime } from '../risk/propRules.js';
+import { evaluateNewsGuard } from './newsGuard.js';
 
 // Deterministic-ish price walk per symbol (seeded by a counter for visible motion).
 const lastPrices = new Map(); // symbol -> price
@@ -27,6 +28,38 @@ export function deployStrategy({ strategyId, approvedBy = 'user' }) {
   if (!run) return { ok: false, error: 'No pipeline run available. Run the pipeline first.' };
   const strat = run.strategies.find((s) => s.id === strategyId);
   if (!strat) return { ok: false, error: `Strategy "${strategyId}" not found in the latest run.` };
+
+  // --- HARD GATE 1: news guard (skill Step 1) -----------------------------
+  // Step 1 is a gate: if it blocks, NO new demo entry is opened, whatever the
+  // analysis says. Basis is ILLUSTRATIVE/APPROXIMATE (not a real red-folder feed).
+  const newsGuard = evaluateNewsGuard();
+  if (newsGuard.blockNewEntries) {
+    audit('news-guard',
+      `REFUSED to open DEMO position on ${run.symbol}: inside the news-guard no-trade window. ${newsGuard.reason}`,
+      { symbol: run.symbol, strategyId, window: newsGuard.window, basis: newsGuard.basis }, approvedBy);
+    return {
+      ok: false,
+      blockedBy: 'news-guard',
+      newsGuard,
+      error: `News guard: no new demo entries inside the no-trade window (${newsGuard.window ? `${newsGuard.window.startET}–${newsGuard.window.endET}` : 'fail-closed'}). Basis: ILLUSTRATIVE/APPROXIMATE calendar.`,
+    };
+  }
+
+  // --- HARD GATE 2: fail-closed on SYNTHETIC sizing data (skill Step 4) -----
+  // Never open a new demo entry when the OHLCV used to size/open the position is
+  // synthetic/fallback data. (Labelled synthetic fallback stays allowed for
+  // charts / illustrative views elsewhere — this only blocks NEW entries.)
+  if (run.dataSource === 'synthetic') {
+    audit('news-guard',
+      `REFUSED to open DEMO position on ${run.symbol}: sizing OHLCV is SYNTHETIC (fallback). No entries on synthetic/placeholder data (skill Step 4).`,
+      { symbol: run.symbol, strategyId, dataSource: 'synthetic' }, approvedBy);
+    return {
+      ok: false,
+      blockedBy: 'synthetic-data',
+      dataSource: 'synthetic',
+      error: 'Refused: the sizing data for this run is SYNTHETIC (live source was unavailable). Per the market-data-news-guard skill (Step 4), no new demo entry is opened on synthetic/placeholder/fallback data. Re-run the pipeline once a REAL (Yahoo) quote is available.',
+    };
+  }
 
   const gate = canTrade();
   if (!gate.ok) return { ok: false, error: `Risk engine blocked deployment: ${gate.reason}` };
