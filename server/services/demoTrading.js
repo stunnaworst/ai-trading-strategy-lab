@@ -19,6 +19,106 @@ import { evaluateNewsGuard } from './newsGuard.js';
 const lastPrices = new Map(); // symbol -> price
 let tickSeq = 0;
 
+// ---------------------------------------------------------------------------
+//  SYNTHETIC-data entry rule (owner-specified, replaces the old hard block).
+//
+//  When the sizing OHLCV is SYNTHETIC we no longer refuse outright. Instead we
+//  compare three directional reads that the pipeline already produced and decide
+//  honestly whether to open:
+//    (a) analysisDirection  — the PRICE/technical bias from the synthetic
+//                             analysis (regime trend + MACD).
+//    (b) newsDirection      — the NEWS/sentiment bias (sentiment agent + macro
+//                             risk tilt).
+//    (c) confluenceConfirmation — whether the chart-confluence agent confirms a
+//                             tradeable setup (7-point checklist, tier >= half).
+//  NOTE: demo positions are long-only in Phase 1, so a confirmed setup confirms
+//  the LONG (bullish) side; shorting is not supported yet.
+// ---------------------------------------------------------------------------
+
+/** (a) Technical/price direction implied by the (synthetic) analysis. */
+function analysisDirection(run) {
+  const regime = run.regime || {};
+  const ind = run.indicators || {};
+  if (regime.trending && regime.trendDirection === 'up') return 'bullish';
+  if (regime.trending && regime.trendDirection === 'down') return 'bearish';
+  // Fall back to MACD vs its signal line when the regime isn't decisive.
+  if (ind.macd != null && ind.macdSignal != null) {
+    if (ind.macd > ind.macdSignal) return 'bullish';
+    if (ind.macd < ind.macdSignal) return 'bearish';
+  }
+  return 'neutral';
+}
+
+/** (b) News/sentiment direction from the sentiment agent (+ macro risk tilt). */
+function newsDirection(run) {
+  const label = String(run.sentiment?.label || '').toLowerCase();
+  if (label.includes('bull')) return 'bullish';
+  if (label.includes('bear')) return 'bearish';
+  const tilt = String(run.macro?.riskTilt || '').toLowerCase();
+  if (tilt === 'risk-on') return 'bullish';
+  if (tilt === 'risk-off') return 'bearish';
+  return 'neutral'; // neutral / unknown
+}
+
+/** (c) Chart-confluence confirmation for the selected strategy. */
+function confluenceConfirmation(run, strat) {
+  const conf = strat.confluence || run.confluenceById?.[strat.id] || null;
+  if (!conf) return { confirms: false, direction: 'neutral', score: null, tier: 'none' };
+  // tier 'none' (0-2) = no-trade; 'half'/'full' (>=3) confirms the setup.
+  const confirms = conf.tier === 'full' || conf.tier === 'half';
+  // Long-only demo: a confirmed setup confirms the LONG (bullish) side.
+  return { confirms, direction: confirms ? 'bullish' : 'neutral', score: conf.score, tier: conf.tier };
+}
+
+/**
+ * Decide whether a NEW demo entry may open when the sizing data is SYNTHETIC.
+ * @returns {{ allow:boolean, reason:string, synthDir:string, newsDir:string,
+ *             confluence:object, dataSource:'synthetic' }}
+ */
+export function evaluateSyntheticEntry(run, strat) {
+  const synthDir = analysisDirection(run);
+  const newsDir = newsDirection(run);
+  const conf = confluenceConfirmation(run, strat);
+  const base = { synthDir, newsDir, confluence: conf, dataSource: 'synthetic' };
+  const confLabel = `${conf.score ?? 'n/a'}/7 (${conf.tier})`;
+
+  // News neutral/unknown → require chart confluence before opening on synthetic.
+  if (newsDir === 'neutral') {
+    if (conf.confirms) {
+      return { allow: true, ...base,
+        reason: `news direction neutral/unknown, but chart confluence confirms ${confLabel} — opening in the confluence direction (${conf.direction}).` };
+    }
+    return { allow: false, ...base,
+      reason: `news direction neutral/unknown and chart confluence does NOT confirm ${confLabel} — awaiting chart confluence, no entry.` };
+  }
+
+  // Synthetic analysis AGREES with news → allow.
+  if (synthDir !== 'neutral' && synthDir === newsDir) {
+    return { allow: true, ...base,
+      reason: `synthetic analysis direction (${synthDir}) aligns with news direction (${newsDir}) — synthetic aligns with news; entry allowed.` };
+  }
+
+  // Synthetic analysis and news OPPOSE → wait for chart confluence.
+  const opposes = (synthDir === 'bullish' && newsDir === 'bearish')
+    || (synthDir === 'bearish' && newsDir === 'bullish');
+  if (opposes) {
+    if (conf.confirms) {
+      return { allow: true, ...base,
+        reason: `synthetic (${synthDir}) vs news (${newsDir}) disagree, but chart confluence confirms ${confLabel} — following the confluence direction (${conf.direction}).` };
+    }
+    return { allow: false, ...base,
+      reason: `synthetic vs news disagree (${synthDir} vs ${newsDir}), awaiting chart confluence ${confLabel} — not confirmed, no entry.` };
+  }
+
+  // Remaining case: synthDir neutral while news is directional → require confluence.
+  if (conf.confirms) {
+    return { allow: true, ...base,
+      reason: `synthetic analysis direction neutral while news is ${newsDir}; chart confluence confirms ${confLabel} — opening in the confluence direction.` };
+  }
+  return { allow: false, ...base,
+    reason: `synthetic analysis direction neutral and no confluence confirmation ${confLabel} — awaiting chart confluence, no entry.` };
+}
+
 /**
  * Deploy an APPROVED strategy to DEMO. The route layer enforces that approval
  * happened and logs it; here we create the deployment + open the demo position.
@@ -45,20 +145,33 @@ export function deployStrategy({ strategyId, approvedBy = 'user' }) {
     };
   }
 
-  // --- HARD GATE 2: fail-closed on SYNTHETIC sizing data (skill Step 4) -----
-  // Never open a new demo entry when the OHLCV used to size/open the position is
-  // synthetic/fallback data. (Labelled synthetic fallback stays allowed for
-  // charts / illustrative views elsewhere — this only blocks NEW entries.)
+  // --- GATE 2: SYNTHETIC sizing data — CONDITIONAL rule (owner-specified) ----
+  // We no longer HARD-refuse every synthetic-data entry. When the sizing OHLCV is
+  // synthetic we decide by comparing the synthetic ANALYSIS direction with the
+  // NEWS direction, falling back to CHART CONFLUENCE (see evaluateSyntheticEntry):
+  //   • synthetic agrees with news  → allow (labelled SYNTHETIC: "aligns with news")
+  //   • synthetic vs news disagree  → wait for confluence; allow only if the
+  //                                   confluence agent confirms, then follow it
+  //   • news neutral/unknown        → require confluence before opening
+  // Labelled synthetic data stays allowed in charts/breadth/backtest; this rule
+  // only governs OPENING A NEW DEMO POSITION. The red-folder news-window gate
+  // above still applies unchanged.
   if (run.dataSource === 'synthetic') {
+    const syn = evaluateSyntheticEntry(run, strat);
     audit('news-guard',
-      `REFUSED to open DEMO position on ${run.symbol}: sizing OHLCV is SYNTHETIC (fallback). No entries on synthetic/placeholder data (skill Step 4).`,
-      { symbol: run.symbol, strategyId, dataSource: 'synthetic' }, approvedBy);
-    return {
-      ok: false,
-      blockedBy: 'synthetic-data',
-      dataSource: 'synthetic',
-      error: 'Refused: the sizing data for this run is SYNTHETIC (live source was unavailable). Per the market-data-news-guard skill (Step 4), no new demo entry is opened on synthetic/placeholder/fallback data. Re-run the pipeline once a REAL (Yahoo) quote is available.',
-    };
+      `${syn.allow ? 'ALLOWED' : 'REFUSED'} DEMO entry on ${run.symbol} [SYNTHETIC sizing data]: ${syn.reason}`,
+      { symbol: run.symbol, strategyId, dataSource: 'synthetic', synthDir: syn.synthDir, newsDir: syn.newsDir, confluence: syn.confluence }, approvedBy);
+    if (!syn.allow) {
+      return {
+        ok: false,
+        blockedBy: 'synthetic-data',
+        dataSource: 'synthetic',
+        syntheticDecision: syn,
+        error: `Refused [SYNTHETIC data]: ${syn.reason}`,
+      };
+    }
+    // Allowed → fall through and open the position (clearly SYNTHETIC-labelled on
+    // the deployment record below).
   }
 
   const gate = canTrade();

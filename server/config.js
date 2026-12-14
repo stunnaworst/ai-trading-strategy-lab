@@ -72,8 +72,12 @@ export const UNIVERSE = [
 //  NOT yet wired into a clock (deferred — see README / skill Step 1).
 // =============================================================================
 export const NEWS_GUARD = {
-  // Currencies whose HIGH-impact events block the American session.
-  americanCurrencies: ['USD'],
+  // Currencies whose HIGH-impact events block the American session. USD drives
+  // the NY cash open (and NQ); CAD is included because Canadian high-impact
+  // releases (e.g. BoC, Canadian CPI/jobs) land in the same NY morning window
+  // and move USD/North-American risk. These are matched against the REAL Forex
+  // Factory feed when it is available (see forexFactoryCalendar.js / newsGuard.js).
+  americanCurrencies: ['USD', 'CAD'],
   // Currencies whose HIGH-impact events would block the Asian session.
   // (Declared only in Phase 1; add 'AUD','NZD' to also cover the Sydney session.)
   asianCurrencies: ['JPY', 'CNY'],

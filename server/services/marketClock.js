@@ -114,3 +114,12 @@ export function nowEasternMinutes(date = new Date()) {
 export function easternClock(date = new Date()) {
   return easternParts(date).clock;
 }
+
+/**
+ * ET calendar date ("YYYY-MM-DD") for any moment — exported so the news guard
+ * can tell whether a feed event falls on TODAY's US-Eastern trading day before
+ * folding it into today's no-trade window.
+ */
+export function easternIsoDate(date = new Date()) {
+  return easternParts(date).isoDate;
+}

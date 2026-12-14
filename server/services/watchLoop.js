@@ -20,7 +20,7 @@ import { computeInternals } from './internals.js';
 import { getMacroContext } from './macro.js';
 import { audit } from '../store/audit.js';
 import { enforceFlatten } from '../risk/propRules.js';
-import { evaluateNewsGuard, auditNewsGuardTransition } from './newsGuard.js';
+import { evaluateNewsGuard, auditNewsGuardTransition, refreshNewsCalendar } from './newsGuard.js';
 import { buildDecisionSupport } from './decisionSupport.js';
 
 // Cadence by session (ms). Faster only when it matters.
@@ -73,8 +73,14 @@ async function tick() {
 
   const marketBias = deriveBias(internals, macro);
 
+  // Keep the REAL (Forex Factory) red-folder snapshot warm for the news guard.
+  // Async + TTL-gated + fail-safe: on any failure the guard falls back to the
+  // illustrative calendar. The first run happens on startup (startWatchLoop runs
+  // one tick immediately), so the gate/deploy paths see a warm cache.
+  try { await refreshNewsCalendar(); } catch { /* guard falls back to illustrative */ }
+
   // News guard (skill Step 1) — evaluate the red-folder no-trade window for now.
-  // Basis is ILLUSTRATIVE/APPROXIMATE (not a real Forex Factory feed).
+  // Source is REAL (Forex Factory) when the feed is reachable, else ILLUSTRATIVE.
   let newsGuard = null;
   try { newsGuard = evaluateNewsGuard(); } catch (e) { newsGuard = null; }
 
@@ -192,8 +198,9 @@ async function tick() {
       })),
       nextHighImpact: macro.calendar?.nextHighImpact || null,
     },
-    // News-guard gate (skill Step 1) — HARD gate on new demo entries. The
-    // calendar basis is ILLUSTRATIVE/APPROXIMATE, not a real red-folder feed.
+    // News-guard gate (skill Step 1) — HARD gate on new demo entries. Calendar
+    // source is REAL (Forex Factory) when the feed is reachable, else the
+    // ILLUSTRATIVE/APPROXIMATE recurring windows (labelled, fail-closed).
     newsGuard: newsGuard ? {
       tradeAllowed: newsGuard.tradeAllowed,          // 'YES' | 'NO'
       blockNewEntries: newsGuard.blockNewEntries,
@@ -203,6 +210,8 @@ async function tick() {
       events: newsGuard.events,
       reason: newsGuard.reason,
       basis: newsGuard.basis,
+      calendarSource: newsGuard.calendarSource,      // 'REAL (Forex Factory)' | 'ILLUSTRATIVE/APPROXIMATE'
+      calendarIsReal: newsGuard.calendarIsReal,
       calendarAvailable: newsGuard.calendarAvailable,
     } : null,
     // Step-6 structured decision support (explicit tradeAllowed YES/NO,
