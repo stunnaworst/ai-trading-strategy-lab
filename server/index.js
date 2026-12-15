@@ -12,6 +12,8 @@ import { apiRouter } from './routes/index.js';
 import { audit } from './store/audit.js';
 import { startWatchLoop } from './services/watchLoop.js';
 import { ensureSeedAccounts } from './services/accounts.js';
+import { allEdges } from './services/relationshipGraph.js';
+import { seedRelationshipEdges } from './store/db.js';
 
 // Ensure runtime data directories exist.
 for (const dir of [CACHE_DIR, UPLOAD_DIR]) fs.mkdirSync(dir, { recursive: true });
@@ -52,6 +54,12 @@ app.listen(config.port, config.host, () => {
   // runs only when the accounts table is empty. Must run after store hydration
   // so nextId() is available.
   try { ensureSeedAccounts(); } catch (e) { console.error('Account seed failed:', e.message); }
+  // Seed the cross-input relationship edges (ILLUSTRATIVE priors) into SQLite.
+  // IDEMPOTENT: upserts on (from,to,direction), safe to run every boot.
+  try {
+    const n = seedRelationshipEdges(allEdges());
+    console.log(`  Relationship graph: ${n} ILLUSTRATIVE priors seeded.`);
+  } catch (e) { console.error('Relationship-edge seed failed:', e.message); }
   // Start the "constantly watching" background loop (B6). It adapts its cadence
   // to the ET session and audits notable market changes.
   startWatchLoop();

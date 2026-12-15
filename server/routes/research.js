@@ -7,8 +7,47 @@ import { Router } from 'express';
 import multer from 'multer';
 import { ingestPdf, ingestLink } from '../services/research.js';
 import { pendingResearch } from './pipeline.js';
+import { buildCrossInputWatchlist } from '../services/crossInputMonitor.js';
+import { getWatchSnapshot } from '../services/watchLoop.js';
+import { registrySummary, SOURCES } from '../services/sourceRegistry.js';
+import { graphSummary } from '../services/relationshipGraph.js';
+import { countRelationshipEdges, countInteractionObservations } from '../store/db.js';
 
 export const researchRouter = Router();
+
+/**
+ * GET /api/research/cross-input — READ-ONLY cross-input interaction FOUNDATION.
+ * Returns the labelled monitoring-scaffold watchlist for a focus instrument
+ * (default NQ) plus the source-registry + graph summaries. Reuses the current
+ * watch-loop news-guard snapshot (no refetch) when available. Does NOT touch any
+ * trading/gate behavior. Fails closed. Not financial advice.
+ *
+ *   ?focus=NQ   choose the focus instrument (default NQ)
+ */
+researchRouter.get('/cross-input', (req, res) => {
+  const focus = String(req.query.focus || 'NQ').trim().toUpperCase();
+  // Reuse the latest watch snapshot's news-guard state instead of re-evaluating.
+  let newsGuard = null;
+  try { newsGuard = getWatchSnapshot()?.newsGuard || null; } catch { newsGuard = null; }
+  const watchlist = buildCrossInputWatchlist({ focus, newsGuard });
+  res.json({
+    ok: watchlist.ok !== false,
+    kind: 'cross-input-foundation',
+    honestyLabels: ['ILLUSTRATIVE', 'DEMO', 'REAL', 'ADAPTER_PENDING'],
+    monitor: watchlist,
+    sources: { summary: registrySummary(), catalog: SOURCES },
+    graph: graphSummary(),
+    persistence: {
+      relationshipEdges: safeCount(countRelationshipEdges),
+      interactionObservations: safeCount(countInteractionObservations),
+      note: 'Edges seeded from ILLUSTRATIVE priors; observations empty until the future engine runs.',
+    },
+    disclaimer: 'Foundation/seed layer — hand-seeded priors, no observed history. Not financial advice.',
+  });
+});
+
+/** Count helper that never throws (DB may be mid-init). */
+function safeCount(fn) { try { return fn(); } catch { return null; } }
 
 // Keep uploads in memory (small papers); 15MB cap.
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });

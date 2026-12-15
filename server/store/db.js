@@ -144,6 +144,42 @@ db.exec(`
     status           TEXT,                   -- 'active' | 'configured' | 'locked'
     created_at       TEXT
   );
+
+  -- relationship_edges: FOUNDATION ("seed") layer for cross-input interaction
+  -- learning. Stores the hand-seeded ILLUSTRATIVE priors (how instruments affect
+  -- each other) so the FUTURE learning engine can read them back and, later,
+  -- update strengths from observations. 'label' is ALWAYS 'ILLUSTRATIVE_PRIOR'
+  -- here — these are domain knowledge, NOT measured correlations. The
+  -- (from_sym,to_sym,direction) triple is unique so re-seeding is idempotent.
+  CREATE TABLE IF NOT EXISTS relationship_edges (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_sym       TEXT NOT NULL,
+    to_sym         TEXT NOT NULL,
+    direction      TEXT NOT NULL,            -- positive | inverse | lead-lag
+    strength_prior REAL,                     -- 0..1 hand-seeded belief
+    relation       TEXT,                     -- peer | constituent | intermarket | sector
+    rationale      TEXT,
+    label          TEXT NOT NULL,            -- ILLUSTRATIVE_PRIOR
+    seeded_at      TEXT,
+    UNIQUE(from_sym, to_sym, direction)
+  );
+
+  -- interaction_observations: EMPTY groundwork for the future engine. Each row
+  -- will be a REAL observed co-move between two instruments around a news event
+  -- (appended by the future learning engine — NOTHING writes here in this
+  -- milestone). Honesty label defaults clarify any row's provenance.
+  CREATE TABLE IF NOT EXISTS interaction_observations (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts            TEXT NOT NULL,             -- ISO time of the observation
+    from_sym      TEXT NOT NULL,
+    to_sym        TEXT NOT NULL,
+    direction     TEXT,                      -- observed direction (positive|inverse)
+    observed_score REAL,                     -- measured interaction strength (0..1)
+    window_label  TEXT,                      -- e.g. news event / session window id
+    source_ids    TEXT,                      -- JSON array of contributing source ids
+    label         TEXT NOT NULL DEFAULT 'OBSERVED',  -- OBSERVED (vs ILLUSTRATIVE priors)
+    notes         TEXT
+  );
 `);
 
 // ---------------------------------------------------------------------------
@@ -221,6 +257,30 @@ const stmtUpsertAccount = db.prepare(`
 const stmtSelectAccounts = db.prepare(`SELECT * FROM accounts ORDER BY rowid ASC`);
 const stmtClearActive = db.prepare(`UPDATE accounts SET active = 0`);
 const stmtSetActive = db.prepare(`UPDATE accounts SET active = 1 WHERE id = ?`);
+
+// relationship_edges (FOUNDATION priors). Upsert keyed by the unique triple so
+// re-seeding on every boot is IDEMPOTENT (no duplicate rows, latest prior wins).
+const stmtUpsertEdge = db.prepare(`
+  INSERT INTO relationship_edges
+    (from_sym, to_sym, direction, strength_prior, relation, rationale, label, seeded_at)
+  VALUES (@from_sym, @to_sym, @direction, @strength_prior, @relation, @rationale, @label, @seeded_at)
+  ON CONFLICT(from_sym, to_sym, direction) DO UPDATE SET
+    strength_prior=excluded.strength_prior, relation=excluded.relation,
+    rationale=excluded.rationale, label=excluded.label, seeded_at=excluded.seeded_at
+`);
+const stmtSelectEdges = db.prepare(`SELECT * FROM relationship_edges ORDER BY id ASC`);
+const stmtCountEdges = db.prepare(`SELECT COUNT(*) AS n FROM relationship_edges`);
+
+// interaction_observations (future engine appends; read-only helpers for now).
+const stmtInsertObservation = db.prepare(`
+  INSERT INTO interaction_observations
+    (ts, from_sym, to_sym, direction, observed_score, window_label, source_ids, label, notes)
+  VALUES (@ts, @from_sym, @to_sym, @direction, @observed_score, @window_label, @source_ids, @label, @notes)
+`);
+const stmtSelectObservations = db.prepare(
+  `SELECT * FROM interaction_observations ORDER BY id DESC LIMIT ?`,
+);
+const stmtCountObservations = db.prepare(`SELECT COUNT(*) AS n FROM interaction_observations`);
 
 // ---------------------------------------------------------------------------
 //  AUDIT (append-only). No update/delete helpers exist by design.
@@ -434,6 +494,102 @@ export function loadAccounts() {
 export function setActiveAccount(id) {
   stmtClearActive.run();
   stmtSetActive.run(id);
+}
+
+// ---------------------------------------------------------------------------
+//  RELATIONSHIP EDGES (FOUNDATION priors) + INTERACTION OBSERVATIONS (future).
+// ---------------------------------------------------------------------------
+
+/** Upsert one relationship edge (idempotent on from/to/direction). */
+export function saveRelationshipEdge(e) {
+  stmtUpsertEdge.run({
+    from_sym: e.from,
+    to_sym: e.to,
+    direction: e.direction,
+    strength_prior: num(e.strengthPrior),
+    relation: e.relation ?? null,
+    rationale: e.rationale ?? null,
+    label: e.label ?? 'ILLUSTRATIVE_PRIOR',
+    seeded_at: e.seededAt ?? new Date().toISOString(),
+  });
+}
+
+/**
+ * Seed the relationship_edges table from an array of ILLUSTRATIVE priors.
+ * IDEMPOTENT: upserts keyed on (from,to,direction), so running it on every boot
+ * never creates duplicates. Returns the row count after seeding.
+ */
+export function seedRelationshipEdges(edges = []) {
+  const seededAt = new Date().toISOString();
+  // node:sqlite has no .transaction() helper — wrap manually for one durable write.
+  db.exec('BEGIN');
+  try {
+    for (const e of edges) saveRelationshipEdge({ ...e, seededAt });
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return countRelationshipEdges();
+}
+
+/** Load all relationship edges as in-app objects (camelCase). */
+export function loadRelationshipEdges() {
+  return stmtSelectEdges.all().map((r) => ({
+    id: r.id,
+    from: r.from_sym,
+    to: r.to_sym,
+    direction: r.direction,
+    strengthPrior: r.strength_prior,
+    relation: r.relation,
+    rationale: r.rationale,
+    label: r.label,
+    seededAt: r.seeded_at,
+  }));
+}
+
+/** Count of seeded relationship edges. */
+export function countRelationshipEdges() {
+  return stmtCountEdges.get().n;
+}
+
+/**
+ * Append a REAL observed-interaction record (for the FUTURE learning engine).
+ * Not called in this milestone; provided so the engine has a ready writer.
+ */
+export function insertInteractionObservation(o) {
+  stmtInsertObservation.run({
+    ts: o.ts ?? new Date().toISOString(),
+    from_sym: o.from,
+    to_sym: o.to,
+    direction: o.direction ?? null,
+    observed_score: num(o.observedScore),
+    window_label: o.windowLabel ?? null,
+    source_ids: o.sourceIds == null ? null : JSON.stringify(o.sourceIds),
+    label: o.label ?? 'OBSERVED',
+    notes: o.notes ?? null,
+  });
+}
+
+/** Load the most recent observed-interaction records (default 100). */
+export function loadInteractionObservations(limit = 100) {
+  return stmtSelectObservations.all(limit).map((r) => ({
+    id: r.id,
+    ts: r.ts,
+    from: r.from_sym,
+    to: r.to_sym,
+    direction: r.direction,
+    observedScore: r.observed_score,
+    windowLabel: r.window_label,
+    sourceIds: r.source_ids ? safeParse(r.source_ids) : [],
+    label: r.label,
+    notes: r.notes,
+  }));
+}
+
+/** Count of observed-interaction records (0 until the future engine runs). */
+export function countInteractionObservations() {
+  return stmtCountObservations.get().n;
 }
 
 // ---- tiny internal helpers -------------------------------------------------
