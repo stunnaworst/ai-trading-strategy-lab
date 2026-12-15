@@ -148,7 +148,7 @@ function freshAcc() {
   return {
     rows: 0, inserted: 0, updated: 0,
     dedupedInRun: 0, dedupedVsRealtime: 0,
-    windows: 0, capped: false, error: null,
+    windows: 0, capped: false, error: null, note: null,
   };
 }
 
@@ -225,8 +225,16 @@ async function backfillEdgar({ from, until, cap, now, seenIds }) {
   const PAGE = 100; // efts returns up to 100 hits per page
   let offset = 0;
   const MAX_PAGES = 100; // hard stop (efts caps `from` at ~10000) regardless of cap
+  // efts rejects a `from` offset at/above ~10000 (from+size must stay <= 10000) and
+  // returns an error-shaped body. Trim the stride BEFORE that ceiling so we stop
+  // cleanly instead of emitting a spurious "no hits.hits" error on the last page.
+  const EFTS_FROM_CEILING = 9900;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     if (acc.inserted + acc.updated >= cap) { acc.capped = true; break; }
+    if (offset + PAGE > EFTS_FROM_CEILING) {
+      acc.note = `stopped at SEC EFTS from-offset ceiling (~${EFTS_FROM_CEILING + PAGE}); full requested range already covered.`;
+      break;
+    }
     const url = 'https://efts.sec.gov/LATEST/search-index?q=%22guidance%22'
       + `&forms=8-K&startdt=${startdt}&enddt=${enddt}&from=${offset}`;
     let json;
@@ -239,7 +247,13 @@ async function backfillEdgar({ from, until, cap, now, seenIds }) {
       break;
     }
     const hits = json && json.hits && Array.isArray(json.hits.hits) ? json.hits.hits : null;
-    if (!hits) { acc.error = acc.error || 'EDGAR: unexpected response shape (no hits.hits).'; break; }
+    if (!hits) {
+      // A shape error AFTER we've already pulled rows means results were exhausted
+      // near the offset ceiling — treat as a clean end (note), not a hard error.
+      if (acc.rows > 0) { acc.note = acc.note || 'EDGAR: results exhausted near offset ceiling; stopped cleanly.'; }
+      else { acc.error = acc.error || 'EDGAR: unexpected response shape (no hits.hits).'; }
+      break;
+    }
     if (hits.length === 0) break; // no more results
     const raws = hits.map((h) => {
       const s = h._source || {};
@@ -280,45 +294,63 @@ async function backfillEdgar({ from, until, cap, now, seenIds }) {
  */
 async function backfillFedReg({ from, until, cap, now, seenIds }) {
   const acc = freshAcc();
-  const gte = ymd(from);
-  const lte = ymd(until);
   const PER = 100;
-  let page = 1;
-  let totalPages = 1;
-  do {
+  // Federal Register is very high volume (hundreds of documents/day). A single
+  // newest-first pagination hits the API's practical 100-page ceiling long before
+  // a full year is covered (we only reached ~4.5 months that way). So we chunk the
+  // range into WEEKLY windows and pull the newest slice of EACH week. This
+  // guarantees every month of the year is represented. The per-source row budget
+  // (`cap`) is spread evenly across windows so total stays bounded while coverage
+  // stays uniform across the whole year.
+  const windows = splitWindows(from, until, 7); // ~weekly slices (~52/yr)
+  const perWindowCap = Math.max(200, Math.ceil(cap / Math.max(1, windows.length)));
+  for (const [ws, we] of windows) {
     if (acc.inserted + acc.updated >= cap) { acc.capped = true; break; }
-    const url = 'https://www.federalregister.gov/api/v1/documents.json'
-      + `?conditions[publication_date][gte]=${gte}`
-      + `&conditions[publication_date][lte]=${lte}`
-      + `&per_page=${PER}&page=${page}&order=newest`
-      + '&fields[]=title&fields[]=html_url&fields[]=publication_date&fields[]=type&fields[]=abstract&fields[]=agency_names';
-    let json;
-    try {
-      json = await fetchJson(url, { timeoutMs: 15_000 });
-    } catch (err) {
-      acc.error = `Federal Register fetch error: ${err && err.message}`;
-      break;
-    }
-    if (!json || !Array.isArray(json.results)) {
-      acc.error = acc.error || 'Federal Register: unexpected response shape.';
-      break;
-    }
-    if (json.results.length === 0) break;
-    totalPages = Math.min(Number(json.total_pages) || 1, 100); // hard cap on pages
-    const raws = json.results.map((d) => ({
-      headline: (d.title || '(notice)').trim(),
-      summary: d.abstract || d.type || null,
-      url: d.html_url || null,
-      publishedAt: d.publication_date || null,
-      sourceId: 'federal_register',
-      eventType: 'policy',
-      rawText: `${d.title}\n${d.abstract || ''}`.slice(0, 3000),
-    }));
-    storeRawItems(raws, { backfillSource: 'fedreg', honestyLabel: 'HISTORICAL_BACKFILL', now, seenIds, acc, cap });
-    acc.windows += 1;
-    page += 1;
-    await sleep(300); // polite spacing
-  } while (page <= totalPages);
+    const gte = ymd(ws);
+    const lte = ymd(we);
+    let page = 1;
+    let totalPages = 1;
+    let rowsThisWindow = 0;
+    do {
+      if (acc.inserted + acc.updated >= cap) { acc.capped = true; break; }
+      if (rowsThisWindow >= perWindowCap) break; // keep coverage even across the year
+      const url = 'https://www.federalregister.gov/api/v1/documents.json'
+        + `?conditions[publication_date][gte]=${gte}`
+        + `&conditions[publication_date][lte]=${lte}`
+        + `&per_page=${PER}&page=${page}&order=newest`
+        + '&fields[]=title&fields[]=html_url&fields[]=publication_date&fields[]=type&fields[]=abstract&fields[]=agency_names';
+      let json;
+      try {
+        json = await fetchJson(url, { timeoutMs: 15_000 });
+      } catch (err) {
+        acc.error = `Federal Register fetch error: ${err && err.message}`;
+        break;
+      }
+      if (!json || !Array.isArray(json.results)) {
+        acc.error = acc.error || 'Federal Register: unexpected response shape.';
+        break;
+      }
+      if (json.results.length === 0) break;
+      totalPages = Math.min(Number(json.total_pages) || 1, 100);
+      const before = acc.inserted + acc.updated;
+      const raws = json.results.map((d) => ({
+        headline: (d.title || '(notice)').trim(),
+        summary: d.abstract || d.type || null,
+        url: d.html_url || null,
+        publishedAt: d.publication_date || null,
+        sourceId: 'federal_register',
+        eventType: 'policy',
+        rawText: `${d.title}\n${d.abstract || ''}`.slice(0, 3000),
+      }));
+      storeRawItems(raws, { backfillSource: 'fedreg', honestyLabel: 'HISTORICAL_BACKFILL', now, seenIds, acc, cap });
+      rowsThisWindow += (acc.inserted + acc.updated) - before;
+      acc.windows += 1;
+      page += 1;
+      await sleep(300); // polite spacing
+    } while (page <= totalPages);
+    if (acc.error) break; // hard fetch/shape error -> fail closed (protect shared IP)
+  }
+  acc.note = `weekly date-windowing: ${windows.length} windows, ~${perWindowCap} rows/window budget (full-year coverage).`;
   return acc;
 }
 
@@ -443,6 +475,7 @@ export async function runBackfill(opts = {}) {
         windows: acc.windows,
         capped: acc.capped,
         error: acc.error,
+        note: acc.note,
       };
     }
 

@@ -752,11 +752,13 @@ export function newsItemExists(id) { return !!stmtNewsExists.get(id); }
 export function historyItemExists(id) { return !!stmtHistoryExists.get(id); }
 
 /**
- * Upsert one HISTORICAL item (idempotent on id). Always labelled
- * HISTORICAL_BACKFILL. Re-running a backfill hits ON CONFLICT and does NOT create
- * duplicate rows. Returns 'inserted' | 'updated'.
+ * Upsert one HISTORICAL item (idempotent on id). Re-running a backfill hits ON
+ * CONFLICT and does NOT create duplicate rows. Returns 'inserted' | 'updated'.
+ *   - origin omitted / 'HISTORICAL_BACKFILL' : a one-off historical pull row.
+ *   - origin 'REALTIME_ARCHIVE'              : a live item archived forward into
+ *     the corpus (keeps its REAL label) — the GDELT-failure safety net.
  */
-export function saveHistoryItem(it, { backfillSource, backfilledAt } = {}) {
+export function saveHistoryItem(it, { backfillSource, backfilledAt, origin } = {}) {
   const existed = historyItemExists(it.id);
   stmtUpsertHistory.run({
     id: it.id,
@@ -774,8 +776,10 @@ export function saveHistoryItem(it, { backfillSource, backfilledAt } = {}) {
     provider_sentiment: it.providerSentiment == null ? null : JSON.stringify(it.providerSentiment),
     event_type: it.eventType ?? null,
     impact_score: num(it.impactScore),
-    label: it.honestyLabel || 'HISTORICAL_BACKFILL',
-    origin: 'HISTORICAL_BACKFILL',
+    // Backfill rows carry label HISTORICAL_BACKFILL; realtime-archived rows keep
+    // their REAL label (origin distinguishes the two — see REALTIME_ARCHIVE).
+    label: it.honestyLabel || (origin === 'REALTIME_ARCHIVE' ? 'REAL' : 'HISTORICAL_BACKFILL'),
+    origin: origin || 'HISTORICAL_BACKFILL',
     weekend: it.weekend ? 1 : 0,
     backfill_source: backfillSource ?? null,
     backfilled_at: backfilledAt ?? new Date().toISOString(),

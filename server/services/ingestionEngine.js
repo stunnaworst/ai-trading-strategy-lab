@@ -31,7 +31,7 @@ import { processCycle } from './newsProcessing.js';
 import {
   saveRawPayload, saveNewsItem, loadNewsSince, saveIngestionHealth,
   loadLatestHealth, pruneIngestion, countNewsItems, countRawPayloads,
-  getMeta, countHistory, countHistoryBySource,
+  getMeta, countHistory, countHistoryBySource, saveHistoryItem,
 } from '../store/db.js';
 
 // --- Module-level singleton state (guards against double-start) --------------
@@ -141,6 +141,21 @@ async function runCycle({ force = false } = {}) {
     for (const it of toPersist) {
       try { saveNewsItem({ ...it, weekend }); persisted++; }
       catch (e) { console.warn('[ingestion] saveNewsItem failed:', e && e.message); }
+    }
+
+    // 4b) FORWARD-FILL SAFETY NET. Archive each newly-seen REAL item into the
+    //     permanent corpus (news_items_history, origin REALTIME_ARCHIVE, keeping
+    //     its REAL label). The learning corpus then grows forward every cycle, so
+    //     a failed one-off historical pull (e.g. GDELT rate-limited) is NOT fatal:
+    //     we still capture that source going forward with zero extra network use.
+    //     Upsert-on-id => no duplicates; writes ONLY to history (24h feed untouched).
+    let archived = 0;
+    for (const it of freshItems) {
+      if ((it.honestyLabel || 'REAL') !== 'REAL') continue; // skip non-REAL (e.g. ADAPTER_PENDING)
+      try {
+        saveHistoryItem({ ...it, weekend }, { backfillSource: 'realtime', origin: 'REALTIME_ARCHIVE' });
+        archived++;
+      } catch (e) { console.warn('[ingestion] archive-to-history failed:', e && e.message); }
     }
 
     // 5) feed_ok (SKILL): false if (Finnhub AND GDELT both down) OR calendar
