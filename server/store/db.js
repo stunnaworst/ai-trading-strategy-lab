@@ -209,6 +209,36 @@ db.exec(`
     notes        TEXT
   );
 
+  -- news_items_history: HISTORICAL BACKFILL store (past ~365 days). Kept SEPARATE
+  -- from the realtime news_items table so (a) the 24h prune never deletes year-old
+  -- rows, and (b) the realtime /items (24h) view is never polluted by history
+  -- unless explicitly requested. Dedupe is by id (sha1 of url or headline+source),
+  -- so re-running a backfill is idempotent. 'label' is always HISTORICAL_BACKFILL.
+  CREATE TABLE IF NOT EXISTS news_items_history (
+    id                 TEXT PRIMARY KEY,
+    headline           TEXT NOT NULL,
+    summary            TEXT,
+    url                TEXT,
+    sources            TEXT,                 -- JSON array of source ids
+    duplicate_count    INTEGER DEFAULT 1,
+    credibility        TEXT,
+    published_at       TEXT,                 -- UTC ISO (in the PAST)
+    received_at        TEXT,                 -- UTC ISO (when backfilled)
+    tickers            TEXT,
+    nq_channels        TEXT,
+    nq_relevance       TEXT,
+    provider_sentiment TEXT,
+    event_type         TEXT,
+    impact_score       REAL,
+    label              TEXT NOT NULL,        -- HISTORICAL_BACKFILL
+    origin             TEXT NOT NULL DEFAULT 'HISTORICAL_BACKFILL',
+    weekend            INTEGER DEFAULT 0,
+    backfill_source    TEXT,                 -- gdelt | edgar | fedreg | fred | av
+    backfilled_at      TEXT                  -- ISO UTC of the backfill run
+  );
+  CREATE INDEX IF NOT EXISTS idx_history_published ON news_items_history(published_at);
+  CREATE INDEX IF NOT EXISTS idx_history_source ON news_items_history(backfill_source);
+
   -- interaction_observations: EMPTY groundwork for the future engine. Each row
   -- will be a REAL observed co-move between two instruments around a news event
   -- (appended by the future learning engine — NOTHING writes here in this
@@ -354,6 +384,32 @@ const stmtInsertHealth = db.prepare(`
 const stmtLatestHealth = db.prepare(`SELECT * FROM ingestion_health ORDER BY id DESC LIMIT 1`);
 const stmtPruneHealth = db.prepare(
   `DELETE FROM ingestion_health WHERE id NOT IN (SELECT id FROM ingestion_health ORDER BY id DESC LIMIT ?)`,
+);
+
+// --- historical backfill: news_items_history -------------------------------
+const stmtUpsertHistory = db.prepare(`
+  INSERT INTO news_items_history
+    (id, headline, summary, url, sources, duplicate_count, credibility, published_at,
+     received_at, tickers, nq_channels, nq_relevance, provider_sentiment, event_type,
+     impact_score, label, origin, weekend, backfill_source, backfilled_at)
+  VALUES
+    (@id, @headline, @summary, @url, @sources, @duplicate_count, @credibility, @published_at,
+     @received_at, @tickers, @nq_channels, @nq_relevance, @provider_sentiment, @event_type,
+     @impact_score, @label, @origin, @weekend, @backfill_source, @backfilled_at)
+  ON CONFLICT(id) DO UPDATE SET
+    duplicate_count = news_items_history.duplicate_count + 1,
+    sources = excluded.sources,
+    impact_score = excluded.impact_score
+`);
+const stmtHistoryExists = db.prepare(`SELECT 1 AS hit FROM news_items_history WHERE id = ?`);
+const stmtNewsExists = db.prepare(`SELECT 1 AS hit FROM news_items WHERE id = ?`);
+const stmtCountHistory = db.prepare(`SELECT COUNT(*) AS n FROM news_items_history`);
+const stmtCountHistoryBySource = db.prepare(
+  `SELECT backfill_source AS src, COUNT(*) AS n FROM news_items_history GROUP BY backfill_source`,
+);
+// Flexible filtered select (built dynamically in loadHistory; keep one base stmt).
+const stmtSelectHistoryRecent = db.prepare(
+  `SELECT * FROM news_items_history ORDER BY published_at DESC LIMIT ?`,
 );
 
 // interaction_observations (future engine appends; read-only helpers for now).
@@ -684,6 +740,98 @@ export function pruneIngestion({ itemMaxAgeMs, rawRetentionMs, keepHealth = 500,
   const raw = stmtPruneRaw.run(rawCutoff).changes;
   const health = stmtPruneHealth.run(keepHealth).changes;
   return { news: Number(news), raw: Number(raw), health: Number(health) };
+}
+
+// ---------------------------------------------------------------------------
+//  HISTORICAL BACKFILL — news_items_history helpers.
+// ---------------------------------------------------------------------------
+
+/** True if an id already exists in the REALTIME news_items table. */
+export function newsItemExists(id) { return !!stmtNewsExists.get(id); }
+/** True if an id already exists in the HISTORY table. */
+export function historyItemExists(id) { return !!stmtHistoryExists.get(id); }
+
+/**
+ * Upsert one HISTORICAL item (idempotent on id). Always labelled
+ * HISTORICAL_BACKFILL. Re-running a backfill hits ON CONFLICT and does NOT create
+ * duplicate rows. Returns 'inserted' | 'updated'.
+ */
+export function saveHistoryItem(it, { backfillSource, backfilledAt } = {}) {
+  const existed = historyItemExists(it.id);
+  stmtUpsertHistory.run({
+    id: it.id,
+    headline: it.headline,
+    summary: it.summary ?? null,
+    url: it.url ?? null,
+    sources: JSON.stringify(it.sources || []),
+    duplicate_count: it.duplicateCount ?? 1,
+    credibility: it.credibility ?? null,
+    published_at: it.publishedAt ?? null,
+    received_at: it.receivedAt ?? null,
+    tickers: JSON.stringify(it.tickers || []),
+    nq_channels: JSON.stringify(it.nqChannels || []),
+    nq_relevance: it.nqRelevance ?? null,
+    provider_sentiment: it.providerSentiment == null ? null : JSON.stringify(it.providerSentiment),
+    event_type: it.eventType ?? null,
+    impact_score: num(it.impactScore),
+    label: it.honestyLabel || 'HISTORICAL_BACKFILL',
+    origin: 'HISTORICAL_BACKFILL',
+    weekend: it.weekend ? 1 : 0,
+    backfill_source: backfillSource ?? null,
+    backfilled_at: backfilledAt ?? new Date().toISOString(),
+  });
+  return existed ? 'updated' : 'inserted';
+}
+
+/** Map a history row back to the in-app object shape (adds origin/backfillSource). */
+function mapHistory(r) {
+  return {
+    id: r.id, headline: r.headline, summary: r.summary, url: r.url,
+    sources: r.sources ? safeParse(r.sources) : [],
+    duplicateCount: r.duplicate_count, credibility: r.credibility,
+    publishedAt: r.published_at, receivedAt: r.received_at,
+    tickers: r.tickers ? safeParse(r.tickers) : [],
+    nqChannels: r.nq_channels ? safeParse(r.nq_channels) : [],
+    nqRelevance: r.nq_relevance,
+    providerSentiment: r.provider_sentiment ? safeParse(r.provider_sentiment) : null,
+    eventType: r.event_type, impactScore: r.impact_score,
+    honestyLabel: r.label, origin: r.origin, weekend: r.weekend === 1,
+    backfillSource: r.backfill_source, backfilledAt: r.backfilled_at,
+  };
+}
+
+/**
+ * Load historical items with optional filters. Built dynamically but safely
+ * (parameterized). Filters: fromIso/untilIso (published_at range), source
+ * (backfill_source), channel (nq_channels contains), limit (<=1000).
+ */
+export function loadHistory({ fromIso, untilIso, source, channel, limit = 100 } = {}) {
+  const where = [];
+  const params = [];
+  if (fromIso) { where.push('published_at >= ?'); params.push(fromIso); }
+  if (untilIso) { where.push('published_at <= ?'); params.push(untilIso); }
+  if (source) { where.push('backfill_source = ?'); params.push(source); }
+  const lim = Math.min(Math.max(Number(limit) || 100, 1), 1000);
+  const over = channel ? Math.min(lim * 4, 4000) : lim; // over-fetch for channel filter
+  const sql = `SELECT * FROM news_items_history${where.length ? ' WHERE ' + where.join(' AND ') : ''}`
+    + ` ORDER BY published_at DESC LIMIT ?`;
+  params.push(over);
+  let rows = db.prepare(sql).all(...params).map(mapHistory);
+  if (channel) {
+    const c = String(channel).toLowerCase();
+    rows = rows.filter((it) => Array.isArray(it.nqChannels)
+      && it.nqChannels.map((x) => String(x).toLowerCase()).includes(c)).slice(0, lim);
+  }
+  return rows;
+}
+
+/** Count all history rows. */
+export function countHistory() { return stmtCountHistory.get().n; }
+/** Count history rows grouped by backfill_source => { gdelt: n, ... }. */
+export function countHistoryBySource() {
+  const out = {};
+  for (const r of stmtCountHistoryBySource.all()) out[r.src || 'unknown'] = r.n;
+  return out;
 }
 
 // ---------------------------------------------------------------------------

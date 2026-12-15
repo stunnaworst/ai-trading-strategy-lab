@@ -4,6 +4,8 @@ node_modules/
 # Environment & secrets (never commit — Phase 2/3 keys live only here)
 .env
 .env.local
+.env.*
+server/.env.ingestion
 *.key
 *.pem
 

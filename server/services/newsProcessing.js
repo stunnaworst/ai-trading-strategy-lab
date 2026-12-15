@@ -52,13 +52,18 @@ export function credibilityFor(sourceId) {
 }
 
 /** Normalize a raw item: UTC timestamps, stable id, credibility, relevance, score. */
-export function normalizeItem(raw, { now = Date.now(), honestyLabel = 'REAL' } = {}) {
+export function normalizeItem(raw, { now = Date.now(), honestyLabel = 'REAL', ageMsForScore } = {}) {
   const publishedAt = toUtc(raw.publishedAt) || new Date(now).toISOString();
   const receivedAt = new Date(now).toISOString();
   const credibility = credibilityFor(raw.sourceId);
   const { relevance, channels, tickers } = classifyNq(`${raw.headline || ''} ${raw.summary || ''}`);
   const ageMs = now - Date.parse(publishedAt);
-  const impact = impactScore({ credibility, relevance, ageMs, eventType: raw.eventType });
+  // For HISTORICAL backfill, scoring by "age relative to now" would zero out every
+  // year-old item (recency decays to 0 past 24h). Callers can pass ageMsForScore=0
+  // so the impact reflects the item's INTRINSIC weight (credibility × relevance ×
+  // eventType) at its own publish time, not how stale it is today.
+  const scoreAge = Number.isFinite(ageMsForScore) ? ageMsForScore : ageMs;
+  const impact = impactScore({ credibility, relevance, ageMs: scoreAge, eventType: raw.eventType });
   const id = sha1(raw.url || `${raw.headline}|${raw.sourceId}`);
   return {
     id,

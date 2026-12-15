@@ -108,22 +108,108 @@ trades overnight.
 
 - `GET /api/ingestion/status` — running state, cadence, heartbeat + staleness,
   `feed_ok`, per-source status, stats, item/raw counts, keyed quotas, honesty
-  labels.
-- `GET /api/ingestion/items?channel=&limit=` — recent normalized items (newest
-  first), optionally filtered by NQ channel. Each item keeps its honesty label.
+  labels, **`lastBackfill`** (last historical-backfill summary, see §9), and
+  **`counts.historyItems` / `historyBySource`**.
+- `GET /api/ingestion/items?channel=&limit=` — recent (24h) normalized REALTIME
+  items, newest first, optionally filtered by NQ channel. Each keeps its label.
+- `GET /api/ingestion/items?origin=historical&from=&to=&source=&channel=&limit=`
+  — serves the **HISTORICAL_BACKFILL** table instead of the realtime feed
+  (`?history=1` is an alias). Optional ISO `from`/`to` publishedAt range,
+  `source` (`gdelt|edgar|fedreg|fred`), channel, limit (≤1000). The realtime view
+  is **never** polluted by year-old rows unless `origin=historical` is requested.
+- `POST /api/ingestion/backfill` — guarded trigger (see §9).
 
 Both include a `"Not financial advice."` disclaimer. Neither changes any
 trading/gate behavior.
 
 ## 8. Honesty labels used
 
-`REAL` (live keyless), `ADAPTER_PENDING` (keyed, no key), `ILLUSTRATIVE`
-(hand-seeded placeholders in the source registry — these produce no data).
+`REAL` (live keyless + keyed), `ADAPTER_PENDING` (keyed, no key), `ILLUSTRATIVE`
+(hand-seeded placeholders — produce no data), `HISTORICAL_BACKFILL` (one-off
+historical pull, stored separately — see §9).
 
-## 9. What remains
+### Keyed adapters — current status (keys bridged via `server/.env.ingestion`)
 
-- **Keyed adapters** go live automatically once the relevant API keys are set in
-  the environment (`FINNHUB_API_KEY`, `MARKETAUX_API_KEY`, `ALPHAVANTAGE_API_KEY`,
-  `FRED_API_KEY`).
+Keys are loaded from `/home/ubuntu/.config/abacusai_auth_secrets.json` (service
+"market news api keys") into a git-ignored, `0600` env file by
+`server/scripts/write-env-file.mjs`, which the systemd unit loads via
+`EnvironmentFile=`. **No secret value is ever printed, logged, or committed.**
+
+- `finnhub_news` → **ok** (REAL).
+- `marketaux_news` → **ok** (REAL; 100 req/day quota enforced).
+- `fred_api` → **ok** (REAL; generous quota).
+- `alpha_vantage_news_sentiment` → **degraded** — `NEWS_SENTIMENT` is now a
+  **PREMIUM** endpoint; the free tier returns an `Information: "...premium
+  endpoint..."` notice. The key is valid but this endpoint is unavailable on the
+  free tier. Surfaced as a clean `degraded` note (not a generic failure).
+
+## 9. Historical backfill (`HISTORICAL_BACKFILL`)
+
+One-off, **on-demand** pull of roughly the past 365 days, fully isolated from the
+realtime poller. Lives in `server/services/ingest/backfill.js` (`runBackfill()`).
+
+**Isolation / honesty guarantees**
+
+- Never runs on boot and is **not** part of the polling cycle; it does not trip
+  the 5-minute heartbeat or block the realtime loop.
+- Writes **only** to the `news_items_history` table (origin + honesty label both
+  `HISTORICAL_BACKFILL`). Exempt from the realtime 24h-drop rule.
+- **Idempotent**: each item id is a stable `sha1(url|headline)` and
+  `saveHistoryItem()` upserts on id, so re-running never creates duplicate rows.
+- **Dedupes against realtime** (`newsItemExists`) and within the run, so a row
+  that is already live is counted as a dedupe, not re-stored.
+- **Fails closed**: a source that errors/rate-limits is marked partial in the
+  summary; `runBackfill` never throws and never retry-loops.
+
+**Sources backfilled (real date-range APIs on the free tier)**
+
+| key | source | history mechanism |
+|-----|--------|-------------------|
+| `gdelt`  | GDELT DOC 2.0 | `startdatetime`/`enddatetime`, chunked into ~monthly windows, `maxrecords=250`, `sort=datedesc`. **≥6s between requests** (GDELT asks for ≤1 req/5s); on an HTTP 429 / "please limit requests" body it backs off once then stops (partial). |
+| `edgar`  | SEC EDGAR full-text search (`efts.sec.gov`) | date-ranged 8-K filings, paginated via `from=`. Keeps the exact contact UA `AI Trading Strategy Lab (zmorris462@gmail.com)`. |
+| `fedreg` | Federal Register JSON | `conditions[publication_date][gte]/[lte]`, paginated `per_page=100`. Also covers **OFAC + BIS** (they publish there). |
+| `fred`   | FRED (keyed) | `observations` with `observation_start`/`observation_end` for `DGS10`, `DFF`, `CPIAUCSL`, `UNRATE`. Underlying data is REAL official data; rows are still tagged `HISTORICAL_BACKFILL`. Skipped (not fabricated) if no `FRED_API_KEY`. |
+
+**Sources SKIPPED for backfill (reported, NOT fabricated)**
+
+- **Alpha Vantage** `NEWS_SENTIMENT` — premium endpoint, unavailable on free tier.
+- **Marketaux** — free tier serves recent/realtime only (no deep history);
+  skipped to avoid fabrication and protect the 100/day quota.
+- **Finnhub** — free company-news is realtime/this-week only.
+- **Forex Factory** — this-week calendar only on the free scrape.
+- **Central-bank / BLS / BEA / Yahoo RSS** — latest items only, no archive.
+
+The run summary lists every skipped source with its reason.
+
+**Caps / quotas**
+
+- `maxPerSource` caps rows per source (default **2000**, configurable). A year of
+  GDELT can be large; the cap + windowing keep the DB bounded. The summary flags
+  `capped:true` when a source hit its cap.
+- Keyed-quota protection is unchanged; FRED has no daily cap, AV is premium
+  (skipped), Marketaux/Finnhub are not used by backfill.
+
+**Triggers (never automatic on boot)**
+
+- CLI: `node server/scripts/backfill.js [--days=365] [--sources=gdelt,edgar,fedreg,fred] [--sinceDays=N] [--untilDays=N] [--maxPerSource=2000]`
+- Route: `POST /api/ingestion/backfill` with optional JSON body
+  `{days, sources, sinceDays, untilDays, maxPerSource}`. **Guarded**: returns
+  HTTP 409 if a backfill is already running; otherwise runs in the background and
+  returns `202` with an accepted-job summary. Poll `GET /api/ingestion/status`
+  (`lastBackfill`) for the result.
+
+The last run summary (`setMeta('last_backfill')`) records window, per-source
+counts (inserted/updated/deduped/windows/capped/error), skipped sources +
+reasons, and totals.
+
+## 10. What remains
+
+- **Keyed adapters** are now **live** (keys bridged — see §8). Finnhub, Marketaux
+  and FRED return REAL data; Alpha Vantage `NEWS_SENTIMENT` is `degraded`
+  (premium endpoint — see §8).
+- **Full year-long backfill** is available on demand via the CLI or
+  `POST /api/ingestion/backfill`; only short test windows have been run so far to
+  respect the GDELT rate limit (the full run is intentionally not auto-triggered).
 - **Layer 2** (cross-input interaction *refinement* / learning) consumes this
-  clean data — built separately; this layer does not modify it.
+  clean data (realtime + `HISTORICAL_BACKFILL`) — built separately; this layer
+  does not modify it.

@@ -31,6 +31,7 @@ import { processCycle } from './newsProcessing.js';
 import {
   saveRawPayload, saveNewsItem, loadNewsSince, saveIngestionHealth,
   loadLatestHealth, pruneIngestion, countNewsItems, countRawPayloads,
+  getMeta, countHistory, countHistoryBySource,
 } from '../store/db.js';
 
 // --- Module-level singleton state (guards against double-start) --------------
@@ -267,14 +268,31 @@ export function getIngestionStatus() {
     sources: latest ? latest.sources : {},
     stats: latest ? latest.stats : {},
     notes: latest ? latest.notes : null,
-    counts: { newsItems: safeCount(countNewsItems), rawPayloads: safeCount(countRawPayloads) },
+    counts: {
+      newsItems: safeCount(countNewsItems),
+      rawPayloads: safeCount(countRawPayloads),
+      historyItems: safeCount(countHistory),
+    },
+    historyBySource: safeCount(countHistoryBySource) || {},
     quotas: {
       marketaux: { used: quotaUsage('marketaux'), limit: INGESTION.quotas.marketaux },
       alphavantage: { used: quotaUsage('alphavantage'), limit: INGESTION.quotas.alphavantage },
     },
-    honestyLabels: ['REAL', 'ADAPTER_PENDING', 'ILLUSTRATIVE'],
+    // Last HISTORICAL_BACKFILL run summary (counts per source, window, skipped
+    // sources + reasons). Null until a backfill has been run. See
+    // services/ingest/backfill.js and POST /api/ingestion/backfill.
+    lastBackfill: safeParseMeta('last_backfill'),
+    honestyLabels: ['REAL', 'ADAPTER_PENDING', 'ILLUSTRATIVE', 'HISTORICAL_BACKFILL'],
     disclaimer: 'Data-ingestion stage only. Not financial advice.',
   };
+}
+
+/** Read a JSON meta value, returning null on absence/parse error. */
+function safeParseMeta(key) {
+  try {
+    const v = getMeta(key);
+    return v ? JSON.parse(v) : null;
+  } catch { return null; }
 }
 
 function safeCount(fn) { try { return fn(); } catch { return null; } }

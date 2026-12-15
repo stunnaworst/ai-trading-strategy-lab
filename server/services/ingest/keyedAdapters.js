@@ -127,7 +127,21 @@ export async function alphaVantage({ force = false } = {}) {
     const key = getSecret(env);
     const url = `https://www.alphavantage.co/query?function=NEWS_SENTIMENT&topics=technology,economy_macro&apikey=${encodeURIComponent(key)}`;
     const json = await fetchJson(url);
-    if (!json || !Array.isArray(json.feed)) return DOWN('fetch/parse failed (or rate-limited)');
+    // Alpha Vantage returns HTTP 200 with an explanatory field instead of `feed`
+    // when the endpoint is premium-gated, rate-limited, or the key is bad. Surface
+    // that verbatim so the status is self-explanatory (NEWS_SENTIMENT became a
+    // PREMIUM endpoint — it is NOT available on the free tier).
+    if (json && (json.Information || json.Note || json['Error Message'])) {
+      const msg = json.Information || json.Note || json['Error Message'];
+      const premium = /premium/i.test(String(msg));
+      return {
+        status: 'degraded', honestyLabel: 'REAL', items: [], error: null,
+        note: premium
+          ? 'Alpha Vantage NEWS_SENTIMENT is a PREMIUM endpoint — not available on the free tier.'
+          : String(msg).slice(0, 200),
+      };
+    }
+    if (!json || !Array.isArray(json.feed)) return DOWN('fetch/parse failed');
     const items = json.feed.slice(0, 20).map((a) => ({
       headline: a.title || '(untitled)',
       summary: a.summary || null,
