@@ -11,6 +11,7 @@ import { config, PUBLIC_DIR, CACHE_DIR, UPLOAD_DIR } from './config.js';
 import { apiRouter } from './routes/index.js';
 import { audit } from './store/audit.js';
 import { startWatchLoop } from './services/watchLoop.js';
+import { startIngestionEngine } from './services/ingestionEngine.js';
 import { ensureSeedAccounts } from './services/accounts.js';
 import { allEdges } from './services/relationshipGraph.js';
 import { seedRelationshipEdges } from './store/db.js';
@@ -63,4 +64,9 @@ app.listen(config.port, config.host, () => {
   // Start the "constantly watching" background loop (B6). It adapts its cadence
   // to the ET session and audits notable market changes.
   startWatchLoop();
+  // Start the Layer 1 market-news-ingestion engine (Phase A): keyless sources
+  // live (REAL), keyed adapters inert (ADAPTER_PENDING) until keys arrive. Runs
+  // an in-process polling loop ALONGSIDE the watch loop (never double-started).
+  // Selectable cadence in config.INGESTION (default 30m); respects INGESTION_ENABLED.
+  try { startIngestionEngine(); } catch (e) { console.error('Ingestion engine start failed:', e.message); }
 });

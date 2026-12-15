@@ -10,6 +10,7 @@ import { riskRouter } from './risk.js';
 import { auditRouter } from './audit.js';
 import { marketRouter } from './market.js';
 import { accountsRouter } from './accounts.js';
+import { ingestionRouter } from './ingestion.js';
 
 export const apiRouter = Router();
 
@@ -23,3 +24,4 @@ apiRouter.use('/risk', riskRouter);          // /api/risk/*
 apiRouter.use('/audit', auditRouter);        // /api/audit
 apiRouter.use('/market', marketRouter);      // /api/market/* (clock, internals, macro, kb, watch)
 apiRouter.use('/accounts', accountsRouter);  // /api/accounts/* (profiles, prop rules, NT preview)
+apiRouter.use('/ingestion', ingestionRouter); // /api/ingestion/* (Layer 1 market-news-ingestion: read-only status + items)

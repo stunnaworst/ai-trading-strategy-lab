@@ -71,6 +71,78 @@ export const UNIVERSE = [
 //  Phase 1; the Asian-session fields below are declared for completeness but are
 //  NOT yet wired into a clock (deferred — see README / skill Step 1).
 // =============================================================================
+// =============================================================================
+//  INGESTION — Layer 1 "market-news-ingestion" engine config (Phase A).
+//  Selectable cadence for the in-process poller (server/services/ingestionEngine.js).
+//  The engine runs ALONGSIDE the watch loop with its OWN timer; it never uses a
+//  platform scheduled task (those are hourly-minimum), so the sub-minute /
+//  always-on cadence is possible here.
+//
+//  cadence: 'always-on' (~60s) | '15m' | '30m' | '45m' | '60m' | '120m'.
+//  Default is CONSERVATIVE (30m) to be polite to free sources and the shared IP.
+//  Override via env INGESTION_CADENCE.
+// =============================================================================
+export const INGESTION = {
+  // Master switch — the engine can be disabled entirely via INGESTION_ENABLED=0.
+  enabled: process.env.INGESTION_ENABLED !== '0',
+
+  // Selectable cadence key (see CADENCE_MS map for the actual interval).
+  cadence: process.env.INGESTION_CADENCE || '30m',
+
+  // Map cadence key → interval in ms. 'always-on' is the shortest the SKILL
+  // targets (~60s); never faster, to respect free-tier limits.
+  cadenceMs: {
+    'always-on': 60_000,
+    '15m': 15 * 60_000,
+    '30m': 30 * 60_000,
+    '45m': 45 * 60_000,
+    '60m': 60 * 60_000,
+    '120m': 120 * 60_000,
+  },
+
+  // Per-request network timeout for every adapter (ms).
+  fetchTimeoutMs: 10_000,
+
+  // Browser-like UA used by adapters that reject bare fetch UAs.
+  userAgent: 'Mozilla/5.0 (compatible; AITradingLab/1.0; +demo)',
+
+  // SEC EDGAR REQUIRES a descriptive User-Agent containing a contact email.
+  // (Per the SEC fair-access policy; using a bare UA returns HTTP 403.)
+  secUserAgent: 'AI Trading Strategy Lab (zmorris462@gmail.com)',
+
+  // Heartbeat: downstream must treat the feed as DOWN if the latest heartbeat
+  // is older than this (SKILL: 5 minutes). Fail closed.
+  heartbeatStaleMs: 5 * 60_000,
+
+  // A source is "down" after this many consecutive failed cycles.
+  downAfterFailures: 3,
+
+  // Retention windows (SKILL): drop normalized items older than 24h; keep raw
+  // payloads 30 days for backtest provenance.
+  itemMaxAgeMs: 24 * 60 * 60_000,
+  rawRetentionMs: 30 * 24 * 60 * 60_000,
+
+  // Near-duplicate headline threshold + window (SKILL: >0.85 within 2h).
+  dedupeSimilarity: 0.85,
+  dedupeWindowMs: 2 * 60 * 60_000,
+
+  // Free-tier daily quotas for keyed sources (enforced by a simple per-day
+  // counter so they can't blow the quota once keys arrive).
+  quotas: {
+    marketaux: 100,     // 100 req/day
+    alphavantage: 25,   // 25 req/day
+    // Finnhub is per-minute (60/min) not per-day; FRED is generous — no daily cap here.
+  },
+
+  // Env var names for keyed sources. Absent key => adapter stays ADAPTER_PENDING.
+  keyEnv: {
+    finnhub: 'FINNHUB_API_KEY',
+    marketaux: 'MARKETAUX_API_KEY',
+    alphavantage: 'ALPHAVANTAGE_API_KEY',
+    fred: 'FRED_API_KEY',
+  },
+};
+
 export const NEWS_GUARD = {
   // Currencies whose HIGH-impact events block the American session. USD drives
   // the NY cash open (and NQ); CAD is included because Canadian high-impact

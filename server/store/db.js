@@ -164,6 +164,51 @@ db.exec(`
     UNIQUE(from_sym, to_sym, direction)
   );
 
+  -- raw_payloads: raw adapter payloads kept for 30 days (SKILL: backtest
+  -- provenance — "which sources were actually useful"). Pruned by fetched_at.
+  CREATE TABLE IF NOT EXISTS raw_payloads (
+    id         TEXT PRIMARY KEY,            -- sha1(source_id + fetched_at + n)
+    source_id  TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,               -- ISO UTC
+    status     TEXT,                        -- ok | down | ADAPTER_PENDING | degraded
+    payload    TEXT                         -- JSON string of the raw items/response
+  );
+
+  -- news_items: normalized, deduped, scored items (the clean feed). Pruned when
+  -- published_at is older than 24h (SKILL). 'label' carries the honesty tag.
+  CREATE TABLE IF NOT EXISTS news_items (
+    id                 TEXT PRIMARY KEY,     -- sha1(url or headline+source)
+    headline           TEXT NOT NULL,
+    summary            TEXT,
+    url                TEXT,
+    sources            TEXT,                 -- JSON array of source ids
+    duplicate_count    INTEGER DEFAULT 1,
+    credibility        TEXT,                 -- official|wire|established|low|company
+    published_at       TEXT,                 -- UTC ISO
+    received_at        TEXT,                 -- UTC ISO (first seen)
+    tickers            TEXT,                 -- JSON array
+    nq_channels        TEXT,                 -- JSON array
+    nq_relevance       TEXT,                 -- high|medium|low|none
+    provider_sentiment TEXT,                 -- JSON array [{provider,score}] or null
+    event_type         TEXT,                 -- news|release|filing|central_bank|policy|geopolitics|calendar
+    impact_score       REAL,                 -- 0..1 rule-based
+    label              TEXT NOT NULL,        -- REAL | ADAPTER_PENDING | ILLUSTRATIVE
+    weekend            INTEGER DEFAULT 0     -- 1 if ingested on a weekend (labelled)
+  );
+
+  -- ingestion_health: one row per cycle — heartbeat + per-source status + feed_ok.
+  CREATE TABLE IF NOT EXISTS ingestion_health (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    heartbeat_at TEXT NOT NULL,              -- UTC ISO
+    cycle_ms     INTEGER,
+    cadence      TEXT,                       -- cadence key used
+    feed_ok      INTEGER,                    -- 0/1
+    weekend      INTEGER DEFAULT 0,
+    sources      TEXT,                       -- JSON map sourceId -> {status,...}
+    stats        TEXT,                       -- JSON {fetched,dropped24h,deduped,kept}
+    notes        TEXT
+  );
+
   -- interaction_observations: EMPTY groundwork for the future engine. Each row
   -- will be a REAL observed co-move between two instruments around a news event
   -- (appended by the future learning engine — NOTHING writes here in this
@@ -270,6 +315,46 @@ const stmtUpsertEdge = db.prepare(`
 `);
 const stmtSelectEdges = db.prepare(`SELECT * FROM relationship_edges ORDER BY id ASC`);
 const stmtCountEdges = db.prepare(`SELECT COUNT(*) AS n FROM relationship_edges`);
+
+// --- ingestion: raw_payloads / news_items / ingestion_health ---------------
+const stmtInsertRaw = db.prepare(
+  `INSERT OR REPLACE INTO raw_payloads (id, source_id, fetched_at, status, payload)
+   VALUES (@id, @source_id, @fetched_at, @status, @payload)`,
+);
+const stmtPruneRaw = db.prepare(`DELETE FROM raw_payloads WHERE fetched_at < ?`);
+const stmtCountRaw = db.prepare(`SELECT COUNT(*) AS n FROM raw_payloads`);
+
+const stmtUpsertNewsItem = db.prepare(`
+  INSERT INTO news_items
+    (id, headline, summary, url, sources, duplicate_count, credibility, published_at,
+     received_at, tickers, nq_channels, nq_relevance, provider_sentiment, event_type,
+     impact_score, label, weekend)
+  VALUES
+    (@id, @headline, @summary, @url, @sources, @duplicate_count, @credibility, @published_at,
+     @received_at, @tickers, @nq_channels, @nq_relevance, @provider_sentiment, @event_type,
+     @impact_score, @label, @weekend)
+  ON CONFLICT(id) DO UPDATE SET
+    duplicate_count=excluded.duplicate_count, sources=excluded.sources,
+    headline=excluded.headline, impact_score=excluded.impact_score
+`);
+const stmtSelectNewsRecent = db.prepare(
+  `SELECT * FROM news_items ORDER BY published_at DESC LIMIT ?`,
+);
+const stmtSelectNewsSince = db.prepare(
+  `SELECT * FROM news_items WHERE published_at >= ? ORDER BY published_at DESC`,
+);
+const stmtPruneNews = db.prepare(`DELETE FROM news_items WHERE published_at < ?`);
+const stmtCountNews = db.prepare(`SELECT COUNT(*) AS n FROM news_items`);
+
+const stmtInsertHealth = db.prepare(`
+  INSERT INTO ingestion_health
+    (heartbeat_at, cycle_ms, cadence, feed_ok, weekend, sources, stats, notes)
+  VALUES (@heartbeat_at, @cycle_ms, @cadence, @feed_ok, @weekend, @sources, @stats, @notes)
+`);
+const stmtLatestHealth = db.prepare(`SELECT * FROM ingestion_health ORDER BY id DESC LIMIT 1`);
+const stmtPruneHealth = db.prepare(
+  `DELETE FROM ingestion_health WHERE id NOT IN (SELECT id FROM ingestion_health ORDER BY id DESC LIMIT ?)`,
+);
 
 // interaction_observations (future engine appends; read-only helpers for now).
 const stmtInsertObservation = db.prepare(`
@@ -494,6 +579,111 @@ export function loadAccounts() {
 export function setActiveAccount(id) {
   stmtClearActive.run();
   stmtSetActive.run(id);
+}
+
+// ---------------------------------------------------------------------------
+//  INGESTION: raw payloads (30-day) + news items (24h) + health (per cycle).
+// ---------------------------------------------------------------------------
+
+/** Store one raw adapter payload (kept 30 days for provenance). */
+export function saveRawPayload({ id, sourceId, fetchedAt, status, payload }) {
+  stmtInsertRaw.run({
+    id, source_id: sourceId, fetched_at: fetchedAt, status: status ?? null,
+    payload: payload == null ? null : (typeof payload === 'string' ? payload : JSON.stringify(payload)),
+  });
+}
+
+/** Upsert one normalized news item (dedupe-merge on id). */
+export function saveNewsItem(it) {
+  stmtUpsertNewsItem.run({
+    id: it.id,
+    headline: it.headline,
+    summary: it.summary ?? null,
+    url: it.url ?? null,
+    sources: JSON.stringify(it.sources || []),
+    duplicate_count: it.duplicateCount ?? 1,
+    credibility: it.credibility ?? null,
+    published_at: it.publishedAt ?? null,
+    received_at: it.receivedAt ?? null,
+    tickers: JSON.stringify(it.tickers || []),
+    nq_channels: JSON.stringify(it.nqChannels || []),
+    nq_relevance: it.nqRelevance ?? null,
+    provider_sentiment: it.providerSentiment == null ? null : JSON.stringify(it.providerSentiment),
+    event_type: it.eventType ?? null,
+    impact_score: num(it.impactScore),
+    label: it.honestyLabel ?? 'REAL',
+    weekend: it.weekend ? 1 : 0,
+  });
+}
+
+/** Map a news_items row back to the in-app object shape. */
+function mapNews(r) {
+  return {
+    id: r.id, headline: r.headline, summary: r.summary, url: r.url,
+    sources: r.sources ? safeParse(r.sources) : [],
+    duplicateCount: r.duplicate_count, credibility: r.credibility,
+    publishedAt: r.published_at, receivedAt: r.received_at,
+    tickers: r.tickers ? safeParse(r.tickers) : [],
+    nqChannels: r.nq_channels ? safeParse(r.nq_channels) : [],
+    nqRelevance: r.nq_relevance,
+    providerSentiment: r.provider_sentiment ? safeParse(r.provider_sentiment) : null,
+    eventType: r.event_type, impactScore: r.impact_score,
+    honestyLabel: r.label, weekend: r.weekend === 1,
+  };
+}
+
+/** Recent news items (default 100), newest first. */
+export function loadRecentNews(limit = 100) {
+  return stmtSelectNewsRecent.all(limit).map(mapNews);
+}
+
+/** News items published since an ISO timestamp (used for cross-cycle dedupe). */
+export function loadNewsSince(iso) {
+  return stmtSelectNewsSince.all(iso).map(mapNews);
+}
+
+export function countNewsItems() { return stmtCountNews.get().n; }
+export function countRawPayloads() { return stmtCountRaw.get().n; }
+
+/** Record one ingestion-cycle health row. */
+export function saveIngestionHealth(h) {
+  stmtInsertHealth.run({
+    heartbeat_at: h.heartbeatAt,
+    cycle_ms: num(h.cycleMs),
+    cadence: h.cadence ?? null,
+    feed_ok: h.feedOk ? 1 : 0,
+    weekend: h.weekend ? 1 : 0,
+    sources: h.sources == null ? null : JSON.stringify(h.sources),
+    stats: h.stats == null ? null : JSON.stringify(h.stats),
+    notes: h.notes ?? null,
+  });
+}
+
+/** Latest health row (or null), mapped to in-app shape. */
+export function loadLatestHealth() {
+  const r = stmtLatestHealth.get();
+  if (!r) return null;
+  return {
+    heartbeatAt: r.heartbeat_at, cycleMs: r.cycle_ms, cadence: r.cadence,
+    feedOk: r.feed_ok === 1, weekend: r.weekend === 1,
+    sources: r.sources ? safeParse(r.sources) : {},
+    stats: r.stats ? safeParse(r.stats) : {},
+    notes: r.notes,
+  };
+}
+
+/**
+ * Prune per SKILL retention: news items older than itemMaxAgeMs (24h), raw
+ * payloads older than rawRetentionMs (30d), and keep only the last N health rows.
+ * Returns the deleted counts. Safe to call every cycle.
+ */
+export function pruneIngestion({ itemMaxAgeMs, rawRetentionMs, keepHealth = 500, now = Date.now() }) {
+  const newsCutoff = new Date(now - itemMaxAgeMs).toISOString();
+  const rawCutoff = new Date(now - rawRetentionMs).toISOString();
+  const news = stmtPruneNews.run(newsCutoff).changes;
+  const raw = stmtPruneRaw.run(rawCutoff).changes;
+  const health = stmtPruneHealth.run(keepHealth).changes;
+  return { news: Number(news), raw: Number(raw), health: Number(health) };
 }
 
 // ---------------------------------------------------------------------------
