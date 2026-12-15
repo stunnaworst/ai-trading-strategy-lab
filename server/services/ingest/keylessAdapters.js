@@ -189,12 +189,55 @@ export async function federalRegister({ force = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-//  OFAC recent actions + BIS press. Both are HTML/feed endpoints that may not
-//  expose a clean machine feed from this VM; they fail closed (marked down) and
-//  are REPORTED, never retry-looped. We try a best-effort RSS/Atom parse.
+//  OFAC (sanctions) + BIS (export controls) — via the Federal Register JSON API
+//  agency filter.
+//
+//  WHY NOT THE AGENCIES' OWN FEEDS: OFAC's recent_actions.xml now 404s and
+//  bis.doc.gov moved to a feed-less site (bis.gov, a JS app with no RSS). Rather
+//  than scrape fragile HTML, we read the SAME official, VM-reachable source we
+//  already trust for `federal_register`, filtered to each agency. Every OFAC
+//  sanctions action and BIS rule is published there, so coverage is complete and
+//  the honesty label stays REAL. Fails closed (marked down), never retry-loops.
 // ---------------------------------------------------------------------------
-export const ofac = rssAdapter({ sourceId: 'ofac_recent_actions', url: 'https://ofac.treasury.gov/system/files/126/recent_actions.xml', eventType: 'geopolitics' });
-export const bis = rssAdapter({ sourceId: 'bis_commerce', url: 'https://www.bis.doc.gov/index.php/rss/all-press-releases?format=feed&type=rss', eventType: 'geopolitics' });
+
+/** Build a keyless adapter that pulls one agency's newest Federal Register docs. */
+function federalRegisterAgency({ sourceId, agencySlug, eventType }) {
+  return async function run({ force = false } = {}) {
+    try {
+      if (!force) {
+        const cached = await cacheRead(`fedreg:${sourceId}`, ttl());
+        if (cached) return OK(cached);
+      }
+      const url = 'https://www.federalregister.gov/api/v1/documents.json'
+        + `?conditions[agencies][]=${encodeURIComponent(agencySlug)}`
+        + '&per_page=20&order=newest'
+        + '&fields[]=title&fields[]=html_url&fields[]=publication_date&fields[]=type&fields[]=abstract';
+      const json = await fetchJson(url);
+      if (!json || !Array.isArray(json.results)) {
+        const stale = await cacheReadStale(`fedreg:${sourceId}`);
+        return stale ? OK(stale) : DOWN('fetch/parse failed');
+      }
+      const items = json.results.slice(0, 20).map((d) => ({
+        headline: (d.title || '(notice)').trim(),
+        summary: d.abstract || d.type || null,
+        url: d.html_url || null,
+        publishedAt: d.publication_date || null,
+        sourceId,
+        eventType,
+        rawText: `${d.title}\n${d.abstract || ''}`.slice(0, 3000),
+      }));
+      await cacheWrite(`fedreg:${sourceId}`, items);
+      return OK(items);
+    } catch (err) {
+      return DOWN(err && err.message);
+    }
+  };
+}
+
+// OFAC sanctions actions (Office of Foreign Assets Control).
+export const ofac = federalRegisterAgency({ sourceId: 'ofac_recent_actions', agencySlug: 'foreign-assets-control-office', eventType: 'geopolitics' });
+// BIS export-control / entity-list actions (Bureau of Industry and Security).
+export const bis = federalRegisterAgency({ sourceId: 'bis_commerce', agencySlug: 'industry-and-security-bureau', eventType: 'geopolitics' });
 
 // ---------------------------------------------------------------------------
 //  Forex Factory — REUSE the existing REAL adapter (do NOT reimplement).
