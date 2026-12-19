@@ -12,7 +12,7 @@ import { audit } from '../store/audit.js';
 import {
   openDemoPosition, closeDemoPosition, markToMarket, canTrade, enforceDailyLossLimit,
 } from '../risk/riskManager.js';
-import { preTradeCheck, enforceRealtime } from '../risk/propRules.js';
+import { preTradeCheck, enforceRealtime, enforceFlatten } from '../risk/propRules.js';
 import { evaluateNewsGuard } from './newsGuard.js';
 
 // Deterministic-ish price walk per symbol (seeded by a counter for visible motion).
@@ -243,6 +243,12 @@ export function tick() {
     if (px <= p.stop) closeDemoPosition(p.id, p.stop, 'stop-loss');
     else if (px >= p.takeProfit) closeDemoPosition(p.id, p.takeProfit, 'take-profit');
   }
+
+  // SAME-TRADING-DAY rule — force-flatten any position still open from a prior
+  // ET trading day. Enforced here too (not only in the watch loop) so the rule
+  // still holds even when the watch loop is paused. session=null is safe: the
+  // same-trading-day trigger runs before the deadline trigger's session guard.
+  try { enforceFlatten(null); } catch { /* never let enforcement crash the tick */ }
 
   enforceDailyLossLimit();
   // Prop-rule real-time enforcement: trailing-DD HARD breach + daily-loss SOFT

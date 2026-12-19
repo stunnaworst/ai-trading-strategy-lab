@@ -21,6 +21,11 @@
 //      >50% of profit from those >10s trades.
 //    • FLATTEN BY 4:45 PM ET — auto-flatten open demo positions at/after the
 //      deadline (12:59 PM ET on early-close days handled by marketClock).
+//    • SAME-TRADING-DAY RULE (owner-specified) — every trade MUST be closed in
+//      the same ET trading day it opened. Any position still open from a prior
+//      ET trading day is force-flattened on the next enforcement tick. This is a
+//      hard guarantee independent of the 4:45 PM deadline (covers after-hours /
+//      weekend / holiday rollovers when the session clock is unavailable).
 //    • NO HEDGING — reject opening an opposing position in the same / correlated
 //      instrument (NQ <-> MNQ are treated as correlated).
 //
@@ -32,6 +37,7 @@ import { getMeta, setMeta } from '../store/db.js';
 import { audit } from '../store/audit.js';
 import { getActiveAccount } from '../services/accounts.js';
 import { closeDemoPosition } from './riskManager.js';
+import { easternIsoDate } from '../services/marketClock.js';
 
 const TEN_SECONDS_MS = 10_000;
 
@@ -243,7 +249,12 @@ export function evaluateRules() {
     },
     consistency,
     tenSecondRule: ten,
-    flatten: { byET: cfg.flattenByET, note: `All positions auto-flattened at ${cfg.flattenByET} ET.` },
+    flatten: {
+      byET: cfg.flattenByET,
+      note: `All positions auto-flattened at ${cfg.flattenByET} ET.`,
+      sameTradingDay: true,
+      sameTradingDayNote: 'Every trade must be closed in the same ET trading day it opened; any position still open from a prior trading day is force-flattened.',
+    },
     noHedging: { enabled: cfg.noHedging, openPositions: openSides },
   };
 }
@@ -373,7 +384,32 @@ export function enforceFlatten(session, opts = {}) {
     }
   }
 
-  // --- Trigger 2 (existing): flatten-by deadline (e.g. 16:45 ET) -------------
+  // --- Trigger 2: SAME-TRADING-DAY rule (owner-specified) --------------------
+  // Hard guarantee that no demo position survives into a new trading day: every
+  // trade MUST be closed in the same ET trading day it was opened. We compare
+  // the position's openedAt ET calendar date to the current ET calendar date and
+  // force-flatten any that have rolled over. This runs regardless of session
+  // info (unlike the deadline trigger below), so it still fires on weekends /
+  // holidays / after-hours when `session` may be null.
+  const todayET = easternIsoDate(new Date());
+  const rolledOver = state.positions.filter(
+    (p) => p.status === 'open' && p.openedAt && easternIsoDate(new Date(p.openedAt)) !== todayET,
+  );
+  if (rolledOver.length > 0) {
+    let n = 0;
+    for (const p of rolledOver) {
+      const px = p.lastPrice ?? p.entry;
+      const r = closeDemoPosition(p.id, px, 'same-trading-day-rule');
+      if (r.ok) n += 1;
+    }
+    if (n > 0) {
+      const line = `SAME-TRADING-DAY RULE: force-flattened ${n} demo position(s) that were still open from a prior ET trading day (opened date ≠ ${todayET}).`;
+      audit('propRules', line, { closed: n, todayET }, 'propRules');
+      return { flattened: n, reason: 'same-trading-day' };
+    }
+  }
+
+  // --- Trigger 3 (existing): flatten-by deadline (e.g. 16:45 ET) -------------
   if (!session) return { flattened: 0 };
   // marketClock exposes minutesToFlatten (<=0 means we're past the deadline)
   // and isOpen. Only act when there are open positions and the deadline passed.
