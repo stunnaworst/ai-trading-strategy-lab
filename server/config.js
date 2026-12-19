@@ -33,7 +33,14 @@ export const config = {
   // Risk controls (demo, enforced server-side).
   risk: {
     accountEquity: 100000,        // starting demo equity (USD)
-    riskPerTradePct: 0.02,        // 2% risk per trade
+    riskPerTradePct: 0.02,        // 2% risk per trade (FALLBACK only — used when no
+                                  // prop account is active; prop sizing overrides it)
+    // Prop-aware sizing: when a prop/demo account is active, per-trade risk is
+    // derived from that account's daily loss limit rather than a flat % of equity.
+    // Target per-trade risk = dailyLossLimit × propRiskFraction, then capped by the
+    // REMAINING daily-loss budget and the REMAINING trailing-drawdown room. 0.33 =
+    // risk ~1/3 of the daily budget per trade (≈3 full stop-outs before the day ends).
+    propRiskFraction: 0.33,
     atrStopMultiple: 2.0,         // stop distance = 2 * ATR
     atrTakeProfitMultiple: 3.0,   // take-profit = 3 * ATR (1.5 R:R)
     dailyLossLimitPct: 0.05,      // halt demo trading at -5% daily

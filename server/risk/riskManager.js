@@ -17,6 +17,10 @@ import { config } from '../config.js';
 import { state, nextId, resetDailyRisk, persistPosition, persistRisk } from '../store/store.js';
 import { audit } from '../store/audit.js';
 import { notifyStub } from './alertsStub.js';
+// propRiskBudget() derives the prop-rule-compliant per-trade risk from the ACTIVE
+// account. Imported lazily-safe (only called at runtime) to avoid the ESM cycle
+// with propRules.js (which imports closeDemoPosition from here).
+import { propRiskBudget } from './propRules.js';
 
 /** Current risk snapshot for the UI. */
 export function riskState() {
@@ -43,10 +47,14 @@ export function riskState() {
  * Risk amount = equity * riskPerTradePct. Stop distance = atrMult * ATR.
  * Quantity = riskAmount / stopDistance (rounded down, >=0).
  */
-export function sizePosition({ entryPrice, atrValue, side = 'long' }) {
+export function sizePosition({ entryPrice, atrValue, side = 'long', riskAmount: riskOverride = null }) {
   const r = config.risk;
   const equity = state.risk.equity;
-  const riskAmount = equity * r.riskPerTradePct;
+  // Prop-aware risk when provided (riskOverride, from propRiskBudget().allowedRisk);
+  // otherwise fall back to the flat % of equity.
+  const riskAmount = (riskOverride != null && riskOverride > 0)
+    ? riskOverride
+    : equity * r.riskPerTradePct;
   const stopDistance = Math.max(atrValue * r.atrStopMultiple, entryPrice * 0.001);
   const qtyRaw = riskAmount / stopDistance;
   const qty = Math.max(0, +qtyRaw.toFixed(6));
@@ -56,6 +64,7 @@ export function sizePosition({ entryPrice, atrValue, side = 'long' }) {
   return {
     qty,
     riskAmount: +riskAmount.toFixed(2),
+    riskBasis: (riskOverride != null && riskOverride > 0) ? 'PROP_RULES' : 'FLAT_PCT',
     stopDistance: +stopDistance.toFixed(4),
     stop: +stop.toFixed(4),
     takeProfit: +takeProfit.toFixed(4),
@@ -78,7 +87,24 @@ export function openDemoPosition({ deploymentId, symbol, entryPrice, atrValue, s
     audit('order', `Blocked demo order for ${symbol}: ${gate.reason}`, { symbol }, 'risk');
     return { ok: false, error: gate.reason };
   }
-  const sizing = sizePosition({ entryPrice, atrValue, side: 'long' });
+  // PROP-AWARE SIZING: derive the per-trade risk from the ACTIVE prop account's
+  // daily-loss limit + trailing-DD room (propRiskBudget). If a budget exists, the
+  // trade risks exactly what prop rules permit right now; if the budget is
+  // exhausted (daily/ trailing room ≤ 0) we refuse the trade with a clear reason.
+  // When no account is active, budget is null and sizing falls back to flat %.
+  let budget = null;
+  try { budget = propRiskBudget(); } catch { budget = null; }
+  if (budget && budget.allowedRisk <= 0) {
+    const reason = `Prop risk budget exhausted — daily remaining $${budget.dailyRemaining.toFixed(0)}, `
+      + `trailing room $${budget.trailingRoom == null ? '∞' : budget.trailingRoom.toFixed(0)}. No new risk allowed.`;
+    audit('order', `Blocked demo order for ${symbol}: ${reason}`, { symbol, budget }, 'risk');
+    return { ok: false, error: reason };
+  }
+
+  const sizing = sizePosition({
+    entryPrice, atrValue, side: 'long',
+    riskAmount: budget ? budget.allowedRisk : null,
+  });
   if (sizing.qty <= 0) return { ok: false, error: 'Computed size is zero' };
 
   const position = {

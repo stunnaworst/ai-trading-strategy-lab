@@ -32,6 +32,7 @@
 //  Nothing here connects to a broker. It operates only on the simulated DEMO
 //  book so every rule is demonstrable end-to-end.
 // =============================================================================
+import { config } from '../config.js';
 import { state } from '../store/store.js';
 import { getMeta, setMeta } from '../store/db.js';
 import { audit } from '../store/audit.js';
@@ -71,6 +72,60 @@ export function ruleConfig() {
     modelled: acct.config?.modelled ?? true,
     rulesAsOf: acct.config?.rulesAsOf ?? 'Nov 2026',
     verifyAt: acct.config?.verifyAt ?? 'Tradeify Help Center',
+  };
+}
+
+/**
+ * PROP-AWARE RISK BUDGET — how much a single new trade is allowed to risk so
+ * that losing it (at its full stop) stays within the ACTIVE prop account's
+ * rules. This is what "risk the same amount it would following prop rules"
+ * means in practice: prop firms don't set a per-trade size — they set a daily
+ * loss limit and a trailing max drawdown, and a disciplined trader sizes each
+ * trade to respect BOTH.
+ *
+ * Returned fields (all USD):
+ *   dailyLimit     — the account's daily loss limit (hard floor for the day)
+ *   dayPnl         — today's PnL so far (realized + unrealized; negative = down)
+ *   dailyUsed      — how much of the daily loss budget is already spent
+ *   dailyRemaining — daily budget still available before the SOFT breach
+ *   trailingDD     — the account's trailing max drawdown
+ *   trailingRoom   — net-liq distance to the trailing-DD floor (HARD breach)
+ *   perTradeTarget — dailyLimit × propRiskFraction (the baseline per-trade risk)
+ *   allowedRisk    — min(perTradeTarget, dailyRemaining, trailingRoom), ≥0
+ *                    → the $ a new trade may risk right now under prop rules
+ *
+ * Returns null when no account profile is active (caller falls back to the flat
+ * % sizing). Read-only: computes from live state, changes nothing.
+ */
+export function propRiskBudget() {
+  const cfg = ruleConfig();
+  if (!cfg || cfg.dailyLossLimit == null) return null;
+
+  const unreal = unrealizedTotal();
+  const dayPnl = (state.risk.equity - state.risk.startOfDayEquity) + unreal;
+  const dailyUsed = dayPnl < 0 ? -dayPnl : 0;
+  const dailyRemaining = Math.max(0, cfg.dailyLossLimit - dailyUsed);
+
+  // Trailing-drawdown room: net-liq must stay above (HWM − trailingMaxDrawdown).
+  const floor = (highWaterMark() || 0) - (cfg.trailingMaxDrawdown ?? Infinity);
+  const trailingRoom = cfg.trailingMaxDrawdown != null
+    ? Math.max(0, netLiq() - floor)
+    : Infinity;
+
+  const perTradeTarget = cfg.dailyLossLimit * (config.risk.propRiskFraction ?? 0.33);
+  const allowedRisk = Math.max(0, Math.min(perTradeTarget, dailyRemaining, trailingRoom));
+
+  return {
+    accountLabel: cfg.accountLabel,
+    dailyLimit: cfg.dailyLossLimit,
+    dayPnl: +dayPnl.toFixed(2),
+    dailyUsed: +dailyUsed.toFixed(2),
+    dailyRemaining: +dailyRemaining.toFixed(2),
+    trailingDD: cfg.trailingMaxDrawdown ?? null,
+    trailingRoom: Number.isFinite(trailingRoom) ? +trailingRoom.toFixed(2) : null,
+    perTradeTarget: +perTradeTarget.toFixed(2),
+    allowedRisk: +allowedRisk.toFixed(2),
+    propRiskFraction: config.risk.propRiskFraction ?? 0.33,
   };
 }
 
