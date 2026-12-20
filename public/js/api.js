@@ -72,6 +72,7 @@ export const api = {
   ninjaPreview: (symbol, side = 'long') =>
     jsonFetch(`/api/accounts/ninjatrader/preview?symbol=${encodeURIComponent(symbol)}&side=${side}`),
   tradeify: () => jsonFetch('/api/accounts/tradeify'),
+  journalToday: () => jsonFetch('/api/journal/today'),
   researchUpload: (file) => {
     const fd = new FormData();
     fd.append('paper', file);

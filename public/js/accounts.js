@@ -68,6 +68,11 @@ function renderStatus(s) {
       </div>
       ${statusRow('Trailing max drawdown', td, ` <small>(floor ${fmtMoney(td.floor)}, HWM ${fmtMoney(td.highWaterMark)})</small>`)}
       ${statusRow('Daily loss limit', dll)}
+      ${s.lossStop && s.lossStop.enabled ? `
+      <div class="rule-row rule-${s.lossStop.breached ? 'warn' : 'good'}">
+        <div class="rule-name">Two-loss daily stop <span class="rule-sev">ENFORCED</span></div>
+        <div class="rule-note">${s.lossStop.note}</div>
+      </div>` : ''}
       <div class="rule-row rule-${consKind}">
         <div class="rule-name">Consistency <span class="rule-sev">REPORT</span></div>
         <div class="rule-note">${c.note}</div>

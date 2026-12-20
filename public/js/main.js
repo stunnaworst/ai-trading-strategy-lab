@@ -17,7 +17,8 @@ import { renderModes } from './modes.js';
 import { startClock } from './clock.js';
 import { startWatchPanel } from './watch.js?v=3';  // ?v bumped when watch.js changes (cache-bust)
 import { startAgentEcosystemPanel } from './agentEcosystem.js?v=1';  // live agent coordination fabric
-import { renderAccounts } from './accounts.js?v=2';  // ?v bumped when accounts.js changes (cache-bust)
+import { renderAccounts } from './accounts.js?v=3';  // ?v bumped when accounts.js changes (cache-bust)
+import { renderDailyJournal, wireJournal } from './journal.js?v=1';  // daily trading journal panel
 
 let currentResult = null;
 
@@ -145,6 +146,8 @@ async function init() {
   startWatchPanel();  // B6 — Live Watch panel (polls the watch-loop snapshot)
   startAgentEcosystemPanel();  // Agent ecosystem panel (polls the coordination fabric)
   renderAccounts();   // D9–D12 — Accounts & Prop Rules panel
+  wireJournal();      // Daily trading journal controls
+  renderDailyJournal(); // Daily trading journal panel
 }
 
 init();

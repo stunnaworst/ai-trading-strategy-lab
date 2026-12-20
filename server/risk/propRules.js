@@ -239,6 +239,40 @@ function perDayProfit() {
 }
 
 // ---------------------------------------------------------------------------
+//  Two-loss daily stop (ENFORCED, SOFT) — owner-specified.
+//  If config.risk.maxLossesPerDay trades close as LOSSES in the current ET
+//  trading day, entries are paused for the rest of that day (resume next
+//  session, 6:00 PM ET). The account is NOT failed. Counts REAL closed demo
+//  trades (pnl < 0) whose closedAt falls in today's ET calendar day.
+// ---------------------------------------------------------------------------
+
+/** Number of LOSING closed demo trades in the current ET trading day. */
+function lossesTodayCount() {
+  const today = easternIsoDate(new Date());
+  let n = 0;
+  for (const p of state.positions) {
+    if (p.status !== 'closed' || p.closedAt == null) continue;
+    if ((p.pnl || 0) >= 0) continue;
+    if (easternIsoDate(new Date(p.closedAt)) === today) n += 1;
+  }
+  return n;
+}
+
+/** Two-loss daily-stop status (read-only). */
+export function lossStopStatus() {
+  const max = config.risk.maxLossesPerDay ?? 0;
+  const enabled = max > 0;
+  const lossesToday = enabled ? lossesTodayCount() : 0;
+  return {
+    enabled,
+    maxLossesPerDay: max,
+    lossesToday,
+    breached: enabled && lossesToday >= max,
+    severity: 'SOFT',
+  };
+}
+
+// ---------------------------------------------------------------------------
 //  10-second rule stats (reporting + per-trade flags)
 // ---------------------------------------------------------------------------
 function tenSecondStats() {
@@ -367,6 +401,17 @@ export function evaluateRules() {
     },
     consistency,
     tenSecondRule: ten,
+    lossStop: (() => {
+      const ls = lossStopStatus();
+      return {
+        ...ls,
+        note: !ls.enabled
+          ? 'Two-loss daily stop disabled.'
+          : (ls.breached
+            ? `SOFT STOP: ${ls.lossesToday} losing trade(s) today — entries paused for the rest of the ET day (resume next session, 6:00 PM ET).`
+            : `${ls.lossesToday}/${ls.maxLossesPerDay} losing trades today; entries stop for the day at ${ls.maxLossesPerDay}.`),
+      };
+    })(),
     flatten: {
       byET: cfg.flattenByET,
       note: `All positions auto-flattened at ${cfg.flattenByET} ET.`,
@@ -430,6 +475,12 @@ export function preTradeCheck({ side = 'long', symbol, riskAmount = 0 } = {}) {
         blocks.push(`No-hedging: an open ${pos.side.toUpperCase()} ${pos.symbol} conflicts with a new ${side.toUpperCase()} ${symbol}.`);
       }
     }
+  }
+
+  // Two-loss daily stop: once the day's losing-trade count hits the limit, no
+  // more entries until the next session.
+  if (status.lossStop && status.lossStop.breached) {
+    blocks.push(`Two-loss daily stop: ${status.lossStop.lossesToday} losing trade(s) today (limit ${status.lossStop.maxLossesPerDay}) — entries paused until the next session (6:00 PM ET).`);
   }
 
   // Anti-HFT cooldown: block a new entry until enough time has passed since the
@@ -501,6 +552,30 @@ export function enforceRealtime() {
         + 'Entries paused until the next session (6:00 PM ET). Account not failed.';
       audit('propRules', line, { dayPnl: +dayPnl.toFixed(2), limit: cfg.dailyLossLimit }, 'propRules');
       events.push({ rule: 'dailyLossLimit', severity: 'SOFT', message: line });
+    }
+  }
+
+  // --- SOFT: two-loss daily stop ---------------------------------------
+  {
+    const ls = lossStopStatus();
+    const higherHalt = state.risk.haltReason === 'trailing-drawdown-FAIL'
+      || state.risk.haltReason === 'prop-daily-loss-soft'
+      || state.risk.haltReason === 'daily-loss-limit';
+    if (ls.enabled && ls.breached && !higherHalt
+        && state.risk.haltReason !== 'two-loss-daily-stop') {
+      state.risk.halted = true;
+      state.risk.haltReason = 'two-loss-daily-stop';
+      const line = `TWO-LOSS DAILY STOP: ${ls.lossesToday} losing trades today (limit ${ls.maxLossesPerDay}). `
+        + 'Entries paused until the next session (6:00 PM ET). Account not failed.';
+      audit('propRules', line, { lossesToday: ls.lossesToday, max: ls.maxLossesPerDay }, 'propRules');
+      events.push({ rule: 'twoLossDailyStop', severity: 'SOFT', message: line });
+    }
+    // Auto-clear when the ET day rolls over (count resets) and this was the halt.
+    if (state.risk.haltReason === 'two-loss-daily-stop' && !ls.breached) {
+      state.risk.halted = false;
+      state.risk.haltReason = null;
+      audit('propRules', 'Two-loss daily stop cleared — new ET trading day.', {}, 'propRules');
+      events.push({ rule: 'twoLossDailyStop', severity: 'INFO', message: 'Two-loss daily stop cleared (new ET trading day).' });
     }
   }
 

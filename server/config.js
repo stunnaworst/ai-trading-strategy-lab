@@ -61,6 +61,15 @@ export const config = {
     //    (avoids high-frequency trading). Both are adjustable here.
     minHoldSeconds: 11,           // each trade must be open >= 11s before a stop/TP exit
     tradeCooldownSeconds: 60,     // >= 60s cooldown between entries (anti-HFT)
+
+    // --- Two-loss daily stop (owner-specified) ------------------------------
+    //  • maxLossesPerDay — if this many trades close as LOSSES in the same ET
+    //    trading day, entries are halted for the REST of that day (a SOFT stop,
+    //    like the daily-loss-limit: the account is NOT failed, and entries
+    //    resume at the next session, 6:00 PM ET). A losing trade = a closed demo
+    //    position with pnl < 0 whose closedAt falls in the current ET trading
+    //    day. Set to 0 to disable. Counts REAL closed demo trades only.
+    maxLossesPerDay: 2,           // stop trading for the day after 2 losing trades
   },
 
   // Phase 2 — cross-input interaction LEARNING (observation layer).

@@ -6,7 +6,7 @@
   <title>AI Trading Strategy Lab — Phase 1 (Demo)</title>
   <meta name="description" content="A portfolio-quality demo: real market data, a visible multi-agent research/backtest pipeline, and simulated demo trading with real risk controls." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="stylesheet" href="/css/styles.css?v=4" />
+  <link rel="stylesheet" href="/css/styles.css?v=5" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>" />
 </head>
 <body>
@@ -199,6 +199,15 @@
         <div id="accounts-panel" class="accounts-panel"></div>
       </section>
 
+      <!-- Daily trading journal -->
+      <section class="panel span-12" aria-label="Daily trading journal">
+        <h2 class="panel-title">📓 Daily Trading Journal <span class="tag-demo">DEMO</span>
+          <button id="journal-refresh" class="btn btn-ghost btn-sm">↻</button>
+          <a id="journal-download" class="btn btn-ghost btn-sm" href="/api/journal/today.md" download="trading-journal.md">⬇ .md</a>
+        </h2>
+        <div id="journal-panel" class="journal-panel"></div>
+      </section>
+
       <!-- Modes explainer -->
       <section class="panel span-12" aria-label="Modes explainer">
         <h2 class="panel-title">🔐 Modes &amp; what each will require</h2>
@@ -229,6 +238,6 @@
 
   <!-- Chart.js vendored locally (no CDN dependency at runtime). -->
   <script src="/vendor/chart.umd.min.js"></script>
-  <script type="module" src="/js/main.js?v=5"></script>
+  <script type="module" src="/js/main.js?v=7"></script>
 </body>
 </html>
