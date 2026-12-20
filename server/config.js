@@ -64,22 +64,31 @@ export const config = {
   },
 };
 
-// Universe of instruments offered in Phase 1 (real symbols).
-// SCOPE: NASDAQ-listed instruments ONLY. (Formerly served by Yahoo Finance,
-// now REMOVED per user directive; no real price feed is wired 2014 SYNTHETIC only.)
-// (Crypto was dropped in Phase 1; SPY was dropped because it lists on NYSE Arca,
-//  not NASDAQ. The Nasdaq-100 ETF QQQ is the NASDAQ-listed ETF we keep instead.)
+// Universe of instruments offered in Phase 1.
+// SCOPE: CME index futures (shifted here from NASDAQ equities per user directive —
+// the lab now targets the prop-firm / CME-futures edge, traded on a Tradeify eval
+// via a Tradovate connection). We list the four CME index families plus their
+// micro contracts.
+//
+// HONESTY NOTE: NO real price feed is wired. Yahoo was removed completely per user
+// directive and no futures feed has been connected yet, so every bar returned for
+// these symbols is deterministic SYNTHETIC data (source:'none', dataSource:
+// 'synthetic') — never real market prices. The planned real feed is Tradovate
+// (free Level-1 CME data on a Tradeify account); the adapter will be built only
+// after the user signs up for an eval and provides credentials securely.
+//
+// Contract spec fields (pointValue = USD per 1.00 index point; tickSize = minimum
+// price increment) are FACTUAL CME contract constants, not market data — they let
+// later risk sizing convert ticks/points to dollars honestly.
 export const UNIVERSE = [
-  { symbol: 'AAPL', label: 'Apple Inc. (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'MSFT', label: 'Microsoft Corp. (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'NVDA', label: 'NVIDIA Corp. (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'GOOGL', label: 'Alphabet Inc. Class A (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'AMZN', label: 'Amazon.com Inc. (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'TSLA', label: 'Tesla Inc. (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'META', label: 'Meta Platforms Inc. (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'AMD', label: 'Advanced Micro Devices (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'NFLX', label: 'Netflix Inc. (NASDAQ)', kind: 'equity', source: 'none' },
-  { symbol: 'QQQ', label: 'Invesco QQQ Trust — Nasdaq-100 ETF (NASDAQ)', kind: 'etf', source: 'none' },
+  { symbol: 'NQ',  label: 'E-mini Nasdaq-100 (CME)',        kind: 'future', micro: false, pointValue: 20,   tickSize: 0.25, source: 'none' },
+  { symbol: 'MNQ', label: 'Micro E-mini Nasdaq-100 (CME)',  kind: 'future', micro: true,  pointValue: 2,    tickSize: 0.25, source: 'none' },
+  { symbol: 'ES',  label: 'E-mini S&P 500 (CME)',           kind: 'future', micro: false, pointValue: 50,   tickSize: 0.25, source: 'none' },
+  { symbol: 'MES', label: 'Micro E-mini S&P 500 (CME)',     kind: 'future', micro: true,  pointValue: 5,    tickSize: 0.25, source: 'none' },
+  { symbol: 'YM',  label: 'E-mini Dow (CME)',               kind: 'future', micro: false, pointValue: 5,    tickSize: 1.0,  source: 'none' },
+  { symbol: 'MYM', label: 'Micro E-mini Dow (CME)',         kind: 'future', micro: true,  pointValue: 0.5,  tickSize: 1.0,  source: 'none' },
+  { symbol: 'RTY', label: 'E-mini Russell 2000 (CME)',      kind: 'future', micro: false, pointValue: 50,   tickSize: 0.1,  source: 'none' },
+  { symbol: 'M2K', label: 'Micro E-mini Russell 2000 (CME)', kind: 'future', micro: true, pointValue: 5,    tickSize: 0.1,  source: 'none' },
 ];
 
 // =============================================================================

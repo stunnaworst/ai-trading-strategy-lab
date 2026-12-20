@@ -12,7 +12,7 @@ export const pendingResearch = { current: null };
 
 /** POST /api/pipeline/run — start a run; returns { runId }. */
 pipelineRouter.post('/run', (req, res) => {
-  const symbol = String(req.body?.symbol || 'AAPL').toUpperCase();
+  const symbol = String(req.body?.symbol || 'MNQ').toUpperCase();
   const timeframe = req.body?.timeframe === 'hourly' ? 'hourly' : 'daily';
   const run = startRun({ symbol, timeframe, research: pendingResearch.current });
   res.json({ runId: run.id, symbol, timeframe });

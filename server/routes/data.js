@@ -14,7 +14,7 @@ dataRouter.get('/universe', (_req, res) => {
 
 /** GET /api/ohlcv?symbol=AAPL&timeframe=daily — raw OHLCV with dataSource label. */
 dataRouter.get('/ohlcv', async (req, res) => {
-  const symbol = String(req.query.symbol || 'AAPL').toUpperCase();
+  const symbol = String(req.query.symbol || 'MNQ').toUpperCase();
   const timeframe = req.query.timeframe === 'hourly' ? 'hourly' : 'daily';
   try {
     const payload = await getOHLCV(symbol, timeframe);

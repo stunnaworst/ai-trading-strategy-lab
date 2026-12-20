@@ -81,7 +81,7 @@ function renderStatus(s) {
       </div>
       <div class="rule-row rule-good">
         <div class="rule-name">No hedging <span class="rule-sev">${s.noHedging.enabled ? 'ON' : 'OFF'}</span></div>
-        <div class="rule-note">Opposing positions in NQ/MNQ/QQQ are blocked. Open now: ${s.noHedging.openPositions.length}.</div>
+        <div class="rule-note">Opposing positions in NQ/MNQ/ES/MES are blocked. Open now: ${s.noHedging.openPositions.length}.</div>
       </div>
       <div class="rule-actions">
         <button class="btn btn-small" id="rules-refresh">Refresh status</button>
@@ -128,7 +128,7 @@ function ntPreview() {
     <div class="nt-preview">
       <div class="form-row">
         <label>Instrument
-          <select id="nt-symbol"><option>NQ</option><option>MNQ</option><option>QQQ</option></select>
+          <select id="nt-symbol"><option>NQ</option><option>MNQ</option><option>ES</option><option>MES</option></select>
         </label>
         <button class="btn btn-small" id="nt-btn">Preview NinjaTrader order (dry-run)</button>
       </div>

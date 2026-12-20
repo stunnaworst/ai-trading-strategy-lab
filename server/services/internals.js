@@ -1,11 +1,13 @@
 // =============================================================================
-//  internals.js — DEMO market-breadth/internals proxy for the NASDAQ universe.
+//  internals.js — DEMO market-breadth/internals proxy for the CME index-futures
+//  universe.
 //
 //  The KB (05_volatility_sentiment_breadth_flow.md) uses $ADD / $TICK / $VOLD to
 //  judge trend-day vs range-day and to CONFIRM a price move. We don't have a
 //  live internals feed in Phase 1, so we synthesize an HONEST PROXY from the
-//  advance/decline + up/down volume of the NASDAQ mega-cap names we already
-//  fetch. This is clearly labelled a DEMO proxy (only ~10 names, daily bars) —
+//  advance/decline + up/down volume of the four full-size CME index futures
+//  (NQ/ES/YM/RTY — micros are skipped so a family isn't double-counted). This is
+//  clearly labelled a DEMO proxy (only 4 instruments, daily SYNTHETIC bars) —
 //  never presented as the real NYSE/NASDAQ internals.
 //
 //    $ADD proxy  = (advancers - decliners) scaled to the KB's +/-2000 range
@@ -27,13 +29,14 @@ const VOLD_SIGNAL = 500;  // KB: $VOLD signal ~ +/-500M (we report in "M")
 const TICK_SIGNAL = 600;  // KB: $TICK signal ~ +/-600, strong ~ +/-1000
 
 /**
- * Compute a breadth snapshot across the NASDAQ equity universe.
+ * Compute a breadth snapshot across the CME index-futures universe.
  * Uses cached daily OHLCV (so it is cheap after the first call).
  */
 export async function computeInternals({ force = false } = {}) {
   if (!force && cache && Date.now() - cacheAt < TTL_MS) return cache;
 
-  const names = UNIVERSE.filter((u) => u.kind === 'equity').map((u) => u.symbol);
+  // Full-size index futures only (skip micros so the same index isn't counted twice).
+  const names = UNIVERSE.filter((u) => u.kind === 'future' && !u.micro).map((u) => u.symbol);
   let advancers = 0, decliners = 0;
   let upVol = 0, downVol = 0;
   let tickUp = 0, tickDown = 0;
@@ -75,8 +78,9 @@ export async function computeInternals({ force = false } = {}) {
 
   cache = {
     dataSource: syntheticCount > realCount ? 'synthetic-proxy' : 'real-proxy',
-    note: 'DEMO breadth proxy synthesized from ~10 NASDAQ mega-caps (daily bars), '
-      + 'scaled to the KB $ADD/$VOLD/$TICK ranges. Not a live NYSE/NASDAQ internals feed.',
+    note: 'DEMO breadth proxy synthesized from the 4 full-size CME index futures '
+      + '(NQ/ES/YM/RTY, daily SYNTHETIC bars), scaled to the KB $ADD/$VOLD/$TICK '
+      + 'ranges. Not a live NYSE/NASDAQ internals feed.',
     advancers,
     decliners,
     addProxy,
