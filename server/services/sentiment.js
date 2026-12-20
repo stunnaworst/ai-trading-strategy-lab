@@ -3,7 +3,7 @@
 //
 //  HONESTY: the scorer is a simple, explainable lexicon model — no black box.
 //  Phase 1 now prefers REAL mega-cap headlines + cross-asset moves from macro.js
-//  (Yahoo public endpoints) and labels each item REAL or ILLUSTRATIVE. When no
+//  (ingestion-layer sources) and labels each item REAL or ILLUSTRATIVE. When no
 //  macro context is available it falls back to a CURATED DEMO headline set.
 //
 //  Two entry points:

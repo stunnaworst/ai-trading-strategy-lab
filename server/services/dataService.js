@@ -1,60 +1,26 @@
 // =============================================================================
-//  dataService.js — Fetches REAL historical OHLCV data from a free, key-free
-//  source, with a clearly-labelled SYNTHETIC fallback.
+//  dataService.js — Provides historical OHLCV bars for strategy/backtest.
 //
-//   - NASDAQ-listed equities / ETFs -> Yahoo Finance chart API (no key)
-//   - Any failure                   -> deterministic synthetic OHLCV
+//  >>> NO REAL PRICE FEED IS CONFIGURED. <<<
+//  Yahoo Finance was removed per explicit user directive ("stop using yahoo
+//  completely"). It was the single real price source for Phase 1, so with it
+//  gone there is currently NO real OHLCV source wired. All bars returned here
+//  are deterministic SYNTHETIC data, clearly labelled as such — we fabricate
+//  nothing and never present synthetic bars as real.
 //
-//  Phase 1 is NASDAQ-only, so Yahoo Finance is the single real source. (Crypto
-//  via Binance was removed from Phase 1; a Binance *testnet* path is planned for
-//  the FUTURE Phase-2 PAPER mode — see modes.js / .env.example.)
+//  To restore real price bars, wire a real feed (e.g. Finnhub /stock/candle
+//  for equities, or a futures/tick provider) and set dataSource accordingly.
 //
-//  Every result carries `dataSource: 'yahoo' | 'synthetic'` so the UI can show
-//  an honest badge. Results are cached (see cache.js).
+//  Every result carries `dataSource: 'synthetic'` so the UI shows an honest
+//  badge. Results are cached briefly (see cache.js).
 // =============================================================================
-import { config, UNIVERSE } from '../config.js';
+import { UNIVERSE } from '../config.js';
 import { cacheGet, cacheSet } from './cache.js';
 import { audit } from '../store/audit.js';
-
-const DEFAULT_TIMEOUT_MS = 12000;
-
-/** fetch with a timeout so a hung source can't stall the pipeline. */
-async function fetchWithTimeout(url, opts = {}, timeout = DEFAULT_TIMEOUT_MS) {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeout);
-  try {
-    return await fetch(url, { ...opts, signal: ctrl.signal });
-  } finally {
-    clearTimeout(t);
-  }
-}
 
 /** Normalize one bar. */
 function bar(t, o, h, l, c, v) {
   return { t, open: +o, high: +h, low: +l, close: +c, volume: +v };
-}
-
-// ---------------------------------------------------------------------------
-//  Yahoo Finance (stocks / ETFs). No key required.
-// ---------------------------------------------------------------------------
-async function fetchYahoo(symbol, interval, range) {
-  const url = `${config.yahooBaseUrl}/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${range}`;
-  const res = await fetchWithTimeout(url, {
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AITradingLab/1.0)' },
-  });
-  if (!res.ok) throw new Error(`Yahoo HTTP ${res.status}`);
-  const json = await res.json();
-  const r = json?.chart?.result?.[0];
-  if (!r || !r.timestamp) throw new Error('Yahoo: empty result');
-  const q = r.indicators.quote[0];
-  const bars = [];
-  for (let i = 0; i < r.timestamp.length; i++) {
-    const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i], v = q.volume[i];
-    if ([o, h, l, c].some((x) => x == null)) continue;
-    bars.push(bar(r.timestamp[i] * 1000, o, h, l, c, v ?? 0));
-  }
-  if (bars.length < 30) throw new Error('Yahoo: too few bars');
-  return bars;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,37 +72,28 @@ function synthBars(symbol, n = 400, intervalMs = 86400000) {
  * @param {'daily'|'hourly'} [timeframe]
  */
 export async function getOHLCV(symbol, timeframe = 'daily') {
-  // Phase 1 is NASDAQ-only, so unknown symbols default to Yahoo Finance.
   const meta = UNIVERSE.find((u) => u.symbol === symbol) || {
-    symbol, label: symbol, kind: 'unknown', source: 'yahoo',
+    symbol, label: symbol, kind: 'unknown', source: 'none',
   };
 
   const cacheKey = `ohlcv:${symbol}:${timeframe}`;
   const cached = await cacheGet(cacheKey);
   if (cached) return cached;
 
-  let bars = null;
-  let dataSource = 'synthetic';
-  let note = null;
-
-  try {
-    const interval = timeframe === 'hourly' ? '1h' : '1d';
-    const range = timeframe === 'hourly' ? '60d' : '2y';
-    bars = await fetchYahoo(symbol, interval, range);
-    dataSource = 'yahoo';
-  } catch (err) {
-    note = `Live source failed (${err.message}); using clearly-labelled SYNTHETIC data.`;
-    bars = synthBars(symbol, timeframe === 'hourly' ? 500 : 400,
-      timeframe === 'hourly' ? 3600000 : 86400000);
-    dataSource = 'synthetic';
-  }
+  // No real price feed is configured (Yahoo removed per user directive). Return
+  // deterministic SYNTHETIC bars, clearly labelled — nothing is fabricated as real.
+  const bars = synthBars(symbol, timeframe === 'hourly' ? 500 : 400,
+    timeframe === 'hourly' ? 3600000 : 86400000);
+  const dataSource = 'synthetic';
+  const note = 'No real price feed configured (Yahoo removed per user directive). '
+    + 'Bars are deterministic SYNTHETIC data for demonstration only — NOT real market prices.';
 
   const payload = {
     symbol,
     label: meta.label,
     kind: meta.kind,
     timeframe,
-    dataSource,     // 'yahoo' | 'synthetic'  <-- honesty field
+    dataSource,     // always 'synthetic' until a real feed is wired  <-- honesty field
     note,
     fetchedAt: new Date().toISOString(),
     bars,

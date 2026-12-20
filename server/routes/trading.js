@@ -61,7 +61,7 @@ tradingRouter.get('/gate/:strategyId', (req, res) => {
     // here so the gate can warn before approval.
     dataGuard: (() => {
       if (run.dataSource !== 'synthetic') {
-        return { dataSource: run.dataSource, willBlock: false, note: 'Run used REAL (Yahoo) data.' };
+        return { dataSource: run.dataSource, willBlock: false, note: 'Run used REAL market data.' };
       }
       const syn = evaluateSyntheticEntry(run, strat);
       return {

@@ -61,7 +61,7 @@ db.exec(`
     strategy_id   TEXT NOT NULL,
     strategy_name TEXT,
     symbol        TEXT,
-    data_source   TEXT,                     -- yahoo / synthetic
+    data_source   TEXT,                     -- synthetic (no real price feed wired; Yahoo removed)
     approved_by   TEXT,
     approved_at   TEXT,                     -- ISO timestamp
     status        TEXT                      -- live-demo / blocked / closed

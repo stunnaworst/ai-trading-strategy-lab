@@ -247,7 +247,7 @@ function scheduleNext(session) {
 export function startWatchLoop() {
   if (running) return;
   // Master pause switch — set WATCH_ENABLED=0 to stop the background market-read
-  // loop entirely (no Yahoo/macro/news-calendar fetches). Used to pause activity
+  // loop entirely (no macro/news-calendar fetches). Used to pause activity
   // on request. The web server + API stay up; only the polling loop is idle.
   if (process.env.WATCH_ENABLED === '0') {
     audit('watch', 'Watch loop DISABLED via WATCH_ENABLED=0 — background market polling paused.', {}, 'watch');

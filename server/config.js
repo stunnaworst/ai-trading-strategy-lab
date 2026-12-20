@@ -19,8 +19,9 @@ export const config = {
   host: process.env.HOST || '127.0.0.1',
   env: process.env.NODE_ENV || 'production',
 
-  // Public, key-free data endpoint used in Phase 1 (NASDAQ-listed equities/ETFs).
-  yahooBaseUrl: process.env.YAHOO_BASE_URL || 'https://query1.finance.yahoo.com',
+  // NOTE: Yahoo Finance (the former key-free price endpoint) was REMOVED per
+  //       user directive ("stop using yahoo completely"). No real price feed is
+  //       wired right now — price bars are SYNTHETIC-only until one is added.
   // NOTE: crypto (Binance) is intentionally NOT part of the Phase-1 universe.
   //       A Binance *testnet* path returns as a FUTURE Phase-2 PAPER mode.
 
@@ -64,20 +65,21 @@ export const config = {
 };
 
 // Universe of instruments offered in Phase 1 (real symbols).
-// SCOPE: NASDAQ-listed instruments ONLY — all served by Yahoo Finance, no key.
+// SCOPE: NASDAQ-listed instruments ONLY. (Formerly served by Yahoo Finance,
+// now REMOVED per user directive; no real price feed is wired 2014 SYNTHETIC only.)
 // (Crypto was dropped in Phase 1; SPY was dropped because it lists on NYSE Arca,
 //  not NASDAQ. The Nasdaq-100 ETF QQQ is the NASDAQ-listed ETF we keep instead.)
 export const UNIVERSE = [
-  { symbol: 'AAPL', label: 'Apple Inc. (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'MSFT', label: 'Microsoft Corp. (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'NVDA', label: 'NVIDIA Corp. (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'GOOGL', label: 'Alphabet Inc. Class A (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'AMZN', label: 'Amazon.com Inc. (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'TSLA', label: 'Tesla Inc. (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'META', label: 'Meta Platforms Inc. (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'AMD', label: 'Advanced Micro Devices (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'NFLX', label: 'Netflix Inc. (NASDAQ)', kind: 'equity', source: 'yahoo' },
-  { symbol: 'QQQ', label: 'Invesco QQQ Trust — Nasdaq-100 ETF (NASDAQ)', kind: 'etf', source: 'yahoo' },
+  { symbol: 'AAPL', label: 'Apple Inc. (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'MSFT', label: 'Microsoft Corp. (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'NVDA', label: 'NVIDIA Corp. (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'GOOGL', label: 'Alphabet Inc. Class A (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'AMZN', label: 'Amazon.com Inc. (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'TSLA', label: 'Tesla Inc. (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'META', label: 'Meta Platforms Inc. (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'AMD', label: 'Advanced Micro Devices (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'NFLX', label: 'Netflix Inc. (NASDAQ)', kind: 'equity', source: 'none' },
+  { symbol: 'QQQ', label: 'Invesco QQQ Trust — Nasdaq-100 ETF (NASDAQ)', kind: 'etf', source: 'none' },
 ];
 
 // =============================================================================

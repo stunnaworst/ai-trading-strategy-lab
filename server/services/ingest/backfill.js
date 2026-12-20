@@ -69,7 +69,7 @@ const SKIP_REASONS = {
   marketaux: 'Marketaux free tier serves recent/realtime news only (no deep date-range history); skipped to avoid fabrication and to protect the 100/day quota.',
   finnhub: 'Finnhub free "company-news" is realtime/this-week only (no multi-month general-market history on the free tier); skipped — not fabricated.',
   forexfactory: 'Forex Factory exposes this-week calendar only on the free scrape; no year history available — skipped, not fabricated.',
-  rss: 'Central-bank / BLS / BEA / Yahoo RSS feeds carry only the latest items (no historical archive endpoint) — skipped, not fabricated.',
+  rss: 'Central-bank / BLS / BEA RSS feeds carry only the latest items (no historical archive endpoint) — skipped, not fabricated.',
 };
 
 // --- concurrency guard -------------------------------------------------------

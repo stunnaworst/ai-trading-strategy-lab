@@ -9,20 +9,21 @@
 //  net NQ view, and ends with an explicit `tradeAllowed: 'YES'|'NO'` field plus a
 //  "not enough reliable information" state.
 //
-//  HONESTY: Phase 1 is effectively SINGLE-SOURCE (Yahoo Finance) with an
-//  ILLUSTRATIVE econ calendar and a DEMO breadth proxy. The skill (Step 3/5)
-//  wants 2–3 independent cross-checked feeds + multi-source agreement; that is
-//  NOT available without keys, so every field here is labelled with its true
-//  provenance and confidence is kept low. This is decision support, not
-//  financial advice, and not a real multi-source news model.
+//  HONESTY: Yahoo Finance was REMOVED per user directive ("stop using yahoo
+//  completely"). It was the single real price/quote source, so Phase 1 now has
+//  NO real price feed — cross-asset/mega-cap readings are UNAVAILABLE and price
+//  bars are SYNTHETIC. The skill (Step 3/5) wants 2–3 independent cross-checked
+//  feeds + multi-source agreement; that is NOT available, so every field here is
+//  labelled with its true provenance and confidence is kept low. This is
+//  decision support, not financial advice, and not a real multi-source model.
 // =============================================================================
 import { newsGuardStatusLine } from './newsGuard.js';
 
 const DISCLAIMER =
-  'DECISION SUPPORT ONLY — not financial advice. Phase-1 DEMO. Single-source '
-  + '(Yahoo Finance), ILLUSTRATIVE econ calendar, DEMO breadth proxy. No real '
-  + 'multi-source cross-check or agreement (skill Steps 3–5 require keys not '
-  + 'present in Phase 1).';
+  'DECISION SUPPORT ONLY — not financial advice. Phase-1 DEMO. NO real price feed '
+  + '(Yahoo removed): prices are SYNTHETIC, cross-asset/mega-caps UNAVAILABLE, econ '
+  + 'calendar ILLUSTRATIVE, breadth a DEMO proxy. No real multi-source cross-check '
+  + 'or agreement (skill Steps 3–5 require a data feed not currently wired).';
 
 /**
  * Build the Step-6 structured decision-support object.
@@ -36,11 +37,12 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
   // --- Sources used, each labelled with its real provenance + credibility ----
   const sources = [
     {
-      name: 'Yahoo Finance',
+      name: 'Price / cross-asset feed: NONE',
       role: 'Prices / cross-asset / mega-cap moves',
-      credibility: 'MEDIUM — single source',
-      note: 'Skill Step 3 wants 2–3 independent price/news feeds; only Yahoo is '
-        + 'available in Phase 1 (no keys). Yahoo may be one input, never the source of truth.',
+      credibility: 'NONE — no real feed wired (Yahoo removed per user directive)',
+      note: 'Yahoo Finance was removed; no replacement is wired yet. Price bars are '
+        + 'SYNTHETIC and cross-asset/mega-cap readings are UNAVAILABLE until a real '
+        + 'feed (e.g. Alpaca/Finnhub for equities, Rithmic/Databento for futures) is added.',
     },
     {
       name: 'Built-in recurring econ calendar',
@@ -60,12 +62,12 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
   const facts = [];
   for (const c of macro.crossAsset || []) {
     if (c.source === 'REAL' && c.changePct != null) {
-      facts.push(`${c.label}: ${c.changePct >= 0 ? '+' : ''}${c.changePct}% [Yahoo Finance, REAL]`);
+      facts.push(`${c.label}: ${c.changePct >= 0 ? '+' : ''}${c.changePct}% [REAL]`);
     }
   }
   for (const m of macro.megaCaps || []) {
     if (m.source === 'REAL' && m.changePct != null) {
-      facts.push(`${m.symbol}: ${m.changePct >= 0 ? '+' : ''}${m.changePct}%${m.likelyMovesNq ? ' (flagged NQ-mover)' : ''} [Yahoo Finance, REAL]`);
+      facts.push(`${m.symbol}: ${m.changePct >= 0 ? '+' : ''}${m.changePct}%${m.likelyMovesNq ? ' (flagged NQ-mover)' : ''} [REAL]`);
     }
   }
   if (!facts.length) {
@@ -74,7 +76,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
 
   // --- OPINIONS / ILLUSTRATIVE (headlines, curated narratives) ---------------
   const opinions = (macro.headlines || []).map((h) =>
-    `${h.symbol}: "${h.title}" [${h.publisher || 'n/a'}, ${h.source === 'REAL' ? 'Yahoo headline (opinion/commentary)' : 'ILLUSTRATIVE curated'}]`);
+    `${h.symbol}: "${h.title}" [${h.publisher || 'n/a'}, ${h.source === 'REAL' ? 'REAL headline (opinion/commentary)' : 'ILLUSTRATIVE curated'}]`);
   if (!opinions.length) opinions.push('No headlines retrieved. [none]');
 
   // --- DISAGREEMENTS (honest cross-checks within the data we have) -----------
@@ -142,7 +144,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
     opinions,
     disagreements,
     citations: [
-      'Prices/mega-caps/cross-asset: Yahoo Finance public chart API (single source, Phase 1).',
+      'Prices/mega-caps/cross-asset: NO real feed wired (Yahoo removed) — SYNTHETIC/UNAVAILABLE.',
       'News windows: built-in recurring econ calendar (ILLUSTRATIVE/APPROXIMATE).',
       'Breadth: DEMO $ADD/$VOLD/$TICK proxy.',
     ],
@@ -154,7 +156,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
       basis: newsGuard?.basis ?? null,
     },
     nqView: { direction, drivers, confidence },
-    agreement: 'single-source (Yahoo) — NOT multi-source agreement (Phase 1 has no independent feeds).',
+    agreement: 'no real price feed (Yahoo removed) — NOT multi-source agreement; no independent feeds wired.',
     confidence,
     notEnoughInfo,
     tradeAllowed,          // explicit YES/NO, required by the skill

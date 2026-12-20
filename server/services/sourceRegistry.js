@@ -40,6 +40,7 @@ export const HONESTY = Object.freeze({
   REAL: 'REAL',
   ADAPTER_PENDING: 'ADAPTER_PENDING',
   ILLUSTRATIVE: 'ILLUSTRATIVE',
+  REMOVED: 'REMOVED', // source intentionally removed (e.g. Yahoo, per user directive)
 });
 
 /** Credibility tiers (from market-news-ingestion SKILL.md). */
@@ -71,17 +72,19 @@ const MARKET_NEWS = [
   },
   {
     id: 'yahoo_finance_news',
-    name: 'Yahoo Finance — news / quotes',
+    name: 'Yahoo Finance — REMOVED',
     category: 'market_news',
-    url: 'https://query1.finance.yahoo.com',
+    url: null,
     auth: 'keyless',
     credibilityTier: 'established',
-    cadenceHint: 'Extra input only — never sole/primary source',
-    coverage: 'Equity/ETF headlines + quotes for the NASDAQ universe',
-    honestyLabel: HONESTY.ADAPTER_PENDING,
+    cadenceHint: 'Not used — source removed',
+    coverage: 'Formerly equity/ETF price (dataService) + news RSS + cross-asset quotes (macro)',
+    honestyLabel: HONESTY.REMOVED,
     notes:
-      'Yahoo OHLCV is already used for price (dataService.js) but the NEWS adapter '
-      + 'is not built. SKILL.md: Yahoo may be one extra input, not the primary source.',
+      'REMOVED per explicit user directive ("stop using yahoo completely"). All Yahoo '
+      + 'price, quote and news fetches were deleted. This left the lab with NO real '
+      + 'price feed — price bars are SYNTHETIC-only and macro cross-asset/mega-caps are '
+      + 'UNAVAILABLE until a real feed is wired.',
   },
   {
     id: 'gdelt_doc',

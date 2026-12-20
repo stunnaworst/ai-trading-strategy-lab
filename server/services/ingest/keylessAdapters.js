@@ -16,7 +16,8 @@
 //  cache (TTL = the engine cadence, so a re-poll inside one interval is cheap).
 //
 //  Forex Factory is handled by REUSING services/forexFactoryCalendar.js (not
-//  reimplemented here). Yahoo is an EXTRA input only, clearly secondary.
+//  reimplemented here). (The former Yahoo Finance news adapter was REMOVED per
+//  user directive — "stop using yahoo completely".)
 //  Not financial advice.
 // =============================================================================
 import { fetchText, fetchJson, parseFeed, cacheRead, cacheWrite, cacheReadStale } from './ingestHelpers.js';
@@ -264,38 +265,10 @@ export async function forexFactory({ force = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-//  Yahoo Finance — EXTRA input only (SKILL: not sole/primary). Keyless RSS of
-//  headlines for the NASDAQ universe heavyweights. Clearly secondary.
+//  Yahoo Finance news RSS — REMOVED per explicit user directive ("stop using
+//  yahoo completely"). The adapter and its feed fetch are deleted; it is no
+//  longer registered below. Real news still flows from every other source here.
 // ---------------------------------------------------------------------------
-export async function yahooExtra({ force = false } = {}) {
-  const sourceId = 'yahoo_finance_news';
-  try {
-    if (!force) {
-      const cached = await cacheRead(`yahoo:${sourceId}`, ttl());
-      if (cached) return OK(cached);
-    }
-    const url = 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AVGO,NFLX&region=US&lang=en-US';
-    const r = await fetchText(url, { accept: 'application/rss+xml, application/xml, text/xml' });
-    if (!r) {
-      const stale = await cacheReadStale(`yahoo:${sourceId}`);
-      return stale ? OK(stale) : DOWN('fetch failed');
-    }
-    const feed = parseFeed(r.text);
-    const items = feed.slice(0, 40).map((e) => ({
-      headline: e.title || '(untitled)',
-      summary: e.summary || null,
-      url: e.link || url,
-      publishedAt: e.published || null,
-      sourceId,
-      eventType: 'news',
-      rawText: `${e.title}\n${e.summary || ''}`.slice(0, 2000),
-    }));
-    await cacheWrite(`yahoo:${sourceId}`, items);
-    return OK(items);
-  } catch (err) {
-    return DOWN(err && err.message);
-  }
-}
 
 /** The ordered list of keyless adapters the engine runs each cycle. */
 export const KEYLESS_ADAPTERS = [
@@ -311,5 +284,4 @@ export const KEYLESS_ADAPTERS = [
   { id: 'ofac_recent_actions', run: ofac },
   { id: 'bis_commerce', run: bis },
   { id: 'forex_factory_calendar', run: forexFactory },
-  { id: 'yahoo_finance_news', run: yahooExtra },
 ];
