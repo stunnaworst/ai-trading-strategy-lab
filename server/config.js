@@ -45,6 +45,22 @@ export const config = {
     atrTakeProfitMultiple: 3.0,   // take-profit = 3 * ATR (1.5 R:R)
     dailyLossLimitPct: 0.05,      // halt demo trading at -5% daily
   },
+
+  // Phase 2 — cross-input interaction LEARNING (observation layer).
+  // The watch loop records REAL observed co-moves between related instruments
+  // into interaction_observations (one row per seeded edge per trading day, and
+  // ONLY when BOTH instruments have a REAL reading that cycle — never synthetic).
+  // The learner aggregates these and reports a MEASURED agreement-rate vs the
+  // hand-seeded prior — but stays WARMING_UP (emits no learned number) until a
+  // pair has observations on at least `minObservationDays` distinct trading days.
+  // Distinct DAYS (not cycles) are the sample unit, so intraday autocorrelation
+  // does not inflate the sample size.
+  learning: {
+    enabled: true,
+    minObservationDays: 10,   // distinct trading days before a pair graduates from WARMING_UP
+    recordEpsilonPct: 0.05,   // ignore moves smaller than this (|%|) — no directional signal
+    maxObservationsScan: 5000 // cap rows scanned when aggregating (keeps the read bounded)
+  },
 };
 
 // Universe of instruments offered in Phase 1 (real symbols).

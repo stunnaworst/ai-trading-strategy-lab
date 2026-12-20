@@ -22,6 +22,7 @@ import { audit } from '../store/audit.js';
 import { enforceFlatten } from '../risk/propRules.js';
 import { evaluateNewsGuard, auditNewsGuardTransition, refreshNewsCalendar } from './newsGuard.js';
 import { buildDecisionSupport } from './decisionSupport.js';
+import { recordObservations } from './interactionLearner.js';
 
 // Cadence by session (ms). Faster only when it matters.
 const CADENCE = {
@@ -220,6 +221,17 @@ async function tick() {
     decisionSupport: buildDecisionSupport({ newsGuard, macro, internals, session }),
     notable,
   };
+
+  // --- Phase 2: record REAL observed cross-input co-moves (fail-safe) ------
+  // Writes ≤1 OBSERVED row per seeded edge per trading day, only from REAL
+  // readings in this snapshot. Never throws into the loop; silent on no-op.
+  try {
+    const rec = recordObservations(snapshot);
+    if (rec && rec.recorded > 0) {
+      audit('watch', `Cross-input learning: recorded ${rec.recorded} REAL observed co-move(s) `
+        + `for ${rec.day}.`, { recorded: rec.recorded, day: rec.day }, 'watch');
+    }
+  } catch { /* learning must never crash the watch loop */ }
 
   scheduleNext(session);
 }

@@ -12,6 +12,7 @@ import { getWatchSnapshot } from '../services/watchLoop.js';
 import { registrySummary, SOURCES } from '../services/sourceRegistry.js';
 import { graphSummary } from '../services/relationshipGraph.js';
 import { countRelationshipEdges, countInteractionObservations } from '../store/db.js';
+import { learnedInteractions } from '../services/interactionLearner.js';
 
 export const researchRouter = Router();
 
@@ -35,19 +36,28 @@ researchRouter.get('/cross-input', (req, res) => {
     kind: 'cross-input-foundation',
     honestyLabels: ['ILLUSTRATIVE', 'DEMO', 'REAL', 'ADAPTER_PENDING'],
     monitor: watchlist,
+    // Phase 2, Step 1: MEASURED agreement rates from REAL observed co-moves,
+    // WARMING_UP-gated until enough distinct trading days accumulate. Fails closed.
+    learning: safeLearned(),
     sources: { summary: registrySummary(), catalog: SOURCES },
     graph: graphSummary(),
     persistence: {
       relationshipEdges: safeCount(countRelationshipEdges),
       interactionObservations: safeCount(countInteractionObservations),
-      note: 'Edges seeded from ILLUSTRATIVE priors; observations empty until the future engine runs.',
+      note: 'Edges seeded from ILLUSTRATIVE priors; observations now accumulate from REAL cross-input co-moves (Phase 2).',
     },
-    disclaimer: 'Foundation/seed layer — hand-seeded priors, no observed history. Not financial advice.',
+    disclaimer: 'Foundation priors + Phase-2 observed-learning layer (WARMING_UP until data accumulates). Not financial advice.',
   });
 });
 
 /** Count helper that never throws (DB may be mid-init). */
 function safeCount(fn) { try { return fn(); } catch { return null; } }
+
+/** Learned-layer helper that never throws (returns a labelled degraded object). */
+function safeLearned() {
+  try { return learnedInteractions(); }
+  catch (e) { return { ok: false, status: 'DEGRADED', error: e.message, learned: [], warming: [] }; }
+}
 
 // Keep uploads in memory (small papers); 15MB cap.
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
