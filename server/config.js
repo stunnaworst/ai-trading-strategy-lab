@@ -116,6 +116,20 @@ export const UNIVERSE = [
   { symbol: 'M2K', label: 'Micro E-mini Russell 2000 (CME)', kind: 'future', micro: true, pointValue: 5,    tickSize: 0.1,  source: 'none' },
 ];
 
+// Program-wide PRIMARY FOCUS instrument — the one we actually TRADE and keep at the
+// center of the cross-input watchlist, research scaffold and scanner. Per user
+// directive we trade the Nasdaq-100 complex (MNQ or NQ); MNQ (the micro) is the
+// default primary. Must be a symbol in UNIVERSE.
+export const PRIMARY_FOCUS = 'MNQ';
+
+// Symbols that must ALWAYS be monitored ALONGSIDE the primary focus and never
+// rotate out of the watchlist. Per user directive: we trade MNQ/NQ while using the
+// S&P complex (ES, MES) and the full-size NQ as supporting context to make the best
+// decision. "Other helpful indicator" names (VIX, mega-caps, etc.) are added
+// dynamically by the relationship graph as drivers/peers — these are the fixed
+// co-instruments that are never dropped.
+export const ALWAYS_MONITORED = ['NQ', 'ES', 'MES'];
+
 // =============================================================================
 //  NEWS_GUARD — the "red-folder" no-trade window config (market-data-news-guard
 //  skill, Step 1). EDITABLE. The server-side gate in services/newsGuard.js reads

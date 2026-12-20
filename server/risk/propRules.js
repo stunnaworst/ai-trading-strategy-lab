@@ -36,7 +36,7 @@ import { config } from '../config.js';
 import { state } from '../store/store.js';
 import { getMeta, setMeta } from '../store/db.js';
 import { audit } from '../store/audit.js';
-import { getActiveAccount } from '../services/accounts.js';
+import { getActiveAccount, TIERS } from '../services/accounts.js';
 import { closeDemoPosition } from './riskManager.js';
 import { easternIsoDate } from '../services/marketClock.js';
 
@@ -370,6 +370,28 @@ export function evaluateRules() {
       id: cfg.accountId, label: cfg.accountLabel, type: cfg.accountType,
       firm: cfg.firm, plan: cfg.plan, size: cfg.accountSize,
     },
+    // Make it explicit that risk RECOGNIZES the active account size: the daily
+    // loss limit + trailing max drawdown below are derived from THIS size's tier,
+    // so switching the active account size recomputes them. `tierMatch` flags any
+    // profile whose limits were manually overridden away from the size tier.
+    riskTier: (() => {
+      const tier = TIERS[cfg.accountSize] || null;
+      return {
+        activeAccountSize: cfg.accountSize,
+        source: 'active account size → size-based risk tier',
+        dailyLossLimit: cfg.dailyLossLimit,
+        trailingMaxDrawdown: cfg.trailingMaxDrawdown,
+        tierDailyLossLimit: tier ? tier.dailyLossLimit : null,
+        tierTrailingMaxDrawdown: tier ? tier.trailingMaxDrawdown : null,
+        tierMatch: tier
+          ? (tier.dailyLossLimit === cfg.dailyLossLimit
+             && tier.trailingMaxDrawdown === cfg.trailingMaxDrawdown)
+          : null,
+        note: `Risk recognizes the ACTIVE account size ($${(cfg.accountSize / 1000)}k): `
+          + `daily loss limit $${cfg.dailyLossLimit} and trailing max drawdown $${cfg.trailingMaxDrawdown} `
+          + 'are derived from that size. Changing the active account/size recomputes both.',
+      };
+    })(),
     modelled: cfg.modelled, rulesAsOf: cfg.rulesAsOf, verifyAt: cfg.verifyAt,
     netLiq: +nl.toFixed(2),
     equity: +state.risk.equity.toFixed(2),

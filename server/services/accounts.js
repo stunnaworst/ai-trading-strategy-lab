@@ -142,6 +142,35 @@ export function buildTradeifyProfile(plan, size, type, label) {
   };
 }
 
+/**
+ * Build the FUNDED profile that mirrors a passed challenge.
+ *
+ * On Tradeify, passing an evaluation converts to a funded account of the SAME
+ * plan and the SAME account size — the size does NOT change when you pass. So
+ * the funded profile is derived 1:1 from the challenge: identical plan + size →
+ * identical size-based risk tier (trailing max drawdown + daily loss limit).
+ * Only the type/label/status differ, plus consistency (funded can differ) and
+ * profit target (none on funded). The link is recorded in config.mirrorsChallengeId.
+ */
+export function fundedFromChallenge(challenge, label) {
+  const plan = challenge.plan || 'Growth';
+  const size = Number(challenge.accountSize) || 50000;
+  const sizeK = size / 1000;
+  const funded = buildTradeifyProfile(
+    plan, size, 'LIVE_FUNDED',
+    label || `Tradeify ${plan} Funded $${sizeK}k (mirrors challenge — LOCKED Phase 1)`,
+  );
+  funded.config = {
+    ...funded.config,
+    mirrorsChallenge: true,
+    mirrorsChallengeId: challenge.id || null,
+    mirrorsNote:
+      `Funded account mirrors the "${challenge.label || 'challenge'}" evaluation: same ${plan} plan `
+      + `and same $${sizeK}k size, so the account size (and its risk tier) carries over unchanged on passing.`,
+  };
+  return funded;
+}
+
 /** The always-on DEMO profile (Phase-1 simulated account; the active default). */
 function demoProfile() {
   return {
@@ -180,19 +209,57 @@ function demoProfile() {
 // ---------------------------------------------------------------------------
 export function ensureSeedAccounts() {
   const existing = loadAccounts();
-  if (existing.length) return existing;
+  if (existing.length) {
+    // Already seeded: make sure the funded account still mirrors the challenge
+    // (size carries over on passing). Corrects older DBs seeded before mirroring.
+    reconcileFundedMirror();
+    return loadAccounts();
+  }
 
   const demo = demoProfile();
   const challenge = buildTradeifyProfile('Growth', 50000, 'PROP_CHALLENGE',
     'Tradeify Growth Challenge $50k (EVAL)');
-  const funded = buildTradeifyProfile('Select', 100000, 'LIVE_FUNDED',
-    'Tradeify Select Funded $100k (LOCKED — Phase 1)');
+  // Funded mirrors the challenge: SAME plan + SAME size → same risk tier.
+  const funded = fundedFromChallenge(challenge,
+    'Tradeify Growth Funded $50k (mirrors challenge — LOCKED Phase 1)');
 
   for (const a of [demo, challenge, funded]) saveAccount(a);
   setActiveAccount(demo.id);
-  audit('accounts', 'Seeded account profiles: DEMO (active), Tradeify Growth Challenge, Tradeify Select Funded (locked).',
+  audit('accounts',
+    'Seeded account profiles: DEMO (active), Tradeify Growth Challenge $50k, Tradeify Growth Funded $50k (mirrors challenge, locked).',
     { count: 3 }, 'system');
   return loadAccounts();
+}
+
+/**
+ * Keep the FUNDED profile in sync with the challenge it mirrors: same plan +
+ * same size → same size-based risk tier. Runs on every boot so a DB seeded
+ * before mirroring (e.g. funded Select $100k vs challenge Growth $50k) is
+ * corrected to the honest "size stays the same when you pass" model. No-op when
+ * the funded account already mirrors the challenge.
+ */
+export function reconcileFundedMirror() {
+  const all = loadAccounts();
+  const challenge = all.find((a) => a.type === 'PROP_CHALLENGE');
+  const funded = all.find((a) => a.type === 'LIVE_FUNDED');
+  if (!challenge || !funded) return null;
+
+  const linkedId = funded.config?.mirrorsChallengeId || null;
+  const inSync = funded.plan === challenge.plan
+    && Number(funded.accountSize) === Number(challenge.accountSize)
+    && linkedId === challenge.id;
+  if (inSync) return funded;
+
+  const synced = fundedFromChallenge(challenge,
+    `Tradeify ${challenge.plan} Funded $${(Number(challenge.accountSize) / 1000)}k (mirrors challenge — LOCKED Phase 1)`);
+  synced.id = funded.id;               // keep the same row
+  synced.active = funded.active;       // never silently activate a funded acct
+  synced.status = funded.status || 'locked';
+  saveAccount(synced);
+  audit('accounts',
+    `Funded account re-synced to mirror challenge: ${challenge.plan} $${(Number(challenge.accountSize) / 1000)}k.`,
+    { fundedId: funded.id, challengeId: challenge.id, plan: challenge.plan, size: challenge.accountSize }, 'system');
+  return loadAccounts().find((a) => a.id === funded.id);
 }
 
 /** List all profiles. */
@@ -241,5 +308,10 @@ export function upsertTradeifyProfile(input) {
   saveAccount(built);
   audit('accounts', `${id ? 'Updated' : 'Created'} ${built.label} (config only — no credentials).`,
     { id: built.id, type: built.type, plan: built.plan, size: built.accountSize }, 'user');
+
+  // If a challenge was changed, its mirrored funded account must follow (same
+  // plan + size) so "the size stays the same when you pass" stays true.
+  if (built.type === 'PROP_CHALLENGE') reconcileFundedMirror();
+
   return loadAccounts().find((a) => a.id === built.id);
 }

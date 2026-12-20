@@ -1,22 +1,27 @@
 // =============================================================================
 //  dataService.js — Provides historical OHLCV bars for strategy/backtest.
 //
-//  >>> NO REAL PRICE FEED IS CONFIGURED. <<<
+//  >>> NO LIVE PRICE FEED IS CONFIGURED. <<<
 //  Yahoo Finance was removed per explicit user directive ("stop using yahoo
-//  completely"). It was the single real price source for Phase 1, so with it
-//  gone there is currently NO real OHLCV source wired. All bars returned here
-//  are deterministic SYNTHETIC data, clearly labelled as such — we fabricate
-//  nothing and never present synthetic bars as real.
+//  completely"). There is NO streaming/live OHLCV feed wired.
 //
-//  To restore real price bars, wire a real feed (e.g. Finnhub /stock/candle
-//  for equities, or a futures/tick provider) and set dataSource accordingly.
+//  TWO data sources, never mixed and always labelled:
+//    1. REAL historical bars uploaded by the user as CSV (ES/NQ/MES/MNQ etc.),
+//       stored in historical_bars. When bars exist for the requested
+//       (symbol, timeframe) they are returned verbatim with
+//       dataSource:'historical_csv'. Nothing is synthesized on top.
+//    2. SYNTHETIC fallback — deterministic per-symbol bars, returned ONLY when no
+//       real CSV exists for that symbol/timeframe, with dataSource:'synthetic'.
 //
-//  Every result carries `dataSource: 'synthetic'` so the UI shows an honest
-//  badge. Results are cached briefly (see cache.js).
+//  We fabricate nothing and never present synthetic bars as real. The result's
+//  `dataSource` field drives the honest badge in the UI. Results are cached
+//  briefly (see cache.js); the cache key encodes the real-bar count so a new
+//  upload automatically invalidates a stale synthetic entry.
 // =============================================================================
 import { UNIVERSE } from '../config.js';
 import { cacheGet, cacheSet } from './cache.js';
 import { audit } from '../store/audit.js';
+import { loadHistoricalBars, countHistoricalBars } from '../store/db.js';
 
 /** Normalize one bar. */
 function bar(t, o, h, l, c, v) {
@@ -76,35 +81,62 @@ export async function getOHLCV(symbol, timeframe = 'daily') {
     symbol, label: symbol, kind: 'unknown', source: 'none',
   };
 
-  const cacheKey = `ohlcv:${symbol}:${timeframe}`;
+  // --- Prefer REAL user-uploaded history (CSV loader) when it exists. --------
+  //     countHistoricalBars is a cheap COUNT; we fold it into the cache key so a
+  //     fresh upload (which changes the count) automatically invalidates any
+  //     previously cached synthetic payload — no stale synthetic after upload.
+  let realCount = 0;
+  try { realCount = countHistoricalBars(symbol, timeframe); } catch { realCount = 0; }
+
+  const cacheKey = `ohlcv:${symbol}:${timeframe}:${realCount > 0 ? 'real' + realCount : 'syn'}`;
   const cached = await cacheGet(cacheKey);
   if (cached) return cached;
 
-  // No real price feed is configured (Yahoo removed per user directive). Return
-  // deterministic SYNTHETIC bars, clearly labelled — nothing is fabricated as real.
-  const bars = synthBars(symbol, timeframe === 'hourly' ? 500 : 400,
-    timeframe === 'hourly' ? 3600000 : 86400000);
-  const dataSource = 'synthetic';
-  const note = 'No real price feed configured (Yahoo removed per user directive). '
-    + 'Bars are deterministic SYNTHETIC data for demonstration only — NOT real market prices.';
+  let payload;
+  if (realCount > 0) {
+    // REAL bars — exactly what the user uploaded, nothing synthesized.
+    const bars = loadHistoricalBars(symbol, timeframe);
+    const sources = [...new Set(bars.map((b) => b.source).filter(Boolean))];
+    payload = {
+      symbol,
+      label: meta.label,
+      kind: meta.kind,
+      timeframe,
+      dataSource: 'historical_csv',   // <-- honesty field: REAL user-supplied data
+      note: 'REAL historical bars loaded from a user-uploaded CSV '
+        + `(${bars.length} bars${sources.length ? `, source: ${sources.join(', ')}` : ''}). `
+        + 'These are actual market prices the user provided — not synthetic.',
+      sources,
+      fetchedAt: new Date().toISOString(),
+      bars: bars.map((b) => bar(b.t, b.open, b.high, b.low, b.close, b.volume ?? 0)),
+    };
+    audit('data', `Served ${bars.length} REAL ${timeframe} bars for ${symbol} (historical_csv)`, {
+      symbol, timeframe, dataSource: 'historical_csv', bars: bars.length, sources,
+    });
+  } else {
+    // No real bars for this symbol/timeframe. Return deterministic SYNTHETIC bars,
+    // clearly labelled — nothing is fabricated as real.
+    const bars = synthBars(symbol, timeframe === 'hourly' ? 500 : 400,
+      timeframe === 'hourly' ? 3600000 : 86400000);
+    payload = {
+      symbol,
+      label: meta.label,
+      kind: meta.kind,
+      timeframe,
+      dataSource: 'synthetic',   // <-- honesty field
+      note: 'No real price feed configured and no historical CSV uploaded for this '
+        + 'symbol/timeframe. Bars are deterministic SYNTHETIC data for demonstration '
+        + 'only — NOT real market prices. Upload a CSV via /api/historical/upload to '
+        + 'use real bars.',
+      fetchedAt: new Date().toISOString(),
+      bars,
+    };
+    audit('data', `Fetched ${bars.length} ${timeframe} SYNTHETIC bars for ${symbol}`, {
+      symbol, timeframe, dataSource: 'synthetic', bars: bars.length,
+    });
+  }
 
-  const payload = {
-    symbol,
-    label: meta.label,
-    kind: meta.kind,
-    timeframe,
-    dataSource,     // always 'synthetic' until a real feed is wired  <-- honesty field
-    note,
-    fetchedAt: new Date().toISOString(),
-    bars,
-  };
-
-  audit('data', `Fetched ${bars.length} ${timeframe} bars for ${symbol}`, {
-    symbol, timeframe, dataSource, bars: bars.length,
-  });
-
-  // Only cache REAL data long-term; synthetic is cheap to regenerate but we
-  // still cache briefly to keep a single run consistent.
+  // Cache briefly to keep a single run consistent (key encodes real-vs-synthetic).
   await cacheSet(cacheKey, payload);
   return payload;
 }

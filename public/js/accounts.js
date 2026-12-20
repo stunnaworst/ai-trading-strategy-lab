@@ -66,6 +66,17 @@ function renderStatus(s) {
         Net-liq <strong>${fmtMoney(s.netLiq)}</strong> · equity ${fmtMoney(s.equity)} · unrealized ${fmtMoney(s.unrealized)}
         ${s.halted ? badge('HALTED: ' + s.haltReason, 'synthetic') : badge('TRADING OK', 'real')}
       </div>
+      ${s.account && s.riskTier ? `
+      <div class="rule-row rule-good">
+        <div class="rule-name">Active account → risk tier <span class="rule-sev">SIZE-AWARE</span></div>
+        <div class="rule-note">
+          Enforcing <strong>${s.account.label}</strong> · size <strong>${fmtMoney(s.account.size)}</strong>.
+          Risk recognizes this size → daily loss limit <strong>${s.riskTier.dailyLossLimit != null ? fmtMoney(s.riskTier.dailyLossLimit) : '—'}</strong>,
+          trailing max drawdown <strong>${s.riskTier.trailingMaxDrawdown != null ? fmtMoney(s.riskTier.trailingMaxDrawdown) : '—'}</strong>
+          (from the $${(s.account.size / 1000)}k tier)${s.riskTier.tierMatch === false ? ' <span class="rule-sev">OVERRIDE</span>' : ''}.
+          Switching the active account/size recomputes both.
+        </div>
+      </div>` : ''}
       ${statusRow('Trailing max drawdown', td, ` <small>(floor ${fmtMoney(td.floor)}, HWM ${fmtMoney(td.highWaterMark)})</small>`)}
       ${statusRow('Daily loss limit', dll)}
       ${s.lossStop && s.lossStop.enabled ? `

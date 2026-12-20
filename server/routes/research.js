@@ -13,20 +13,21 @@ import { registrySummary, SOURCES } from '../services/sourceRegistry.js';
 import { graphSummary } from '../services/relationshipGraph.js';
 import { countRelationshipEdges, countInteractionObservations } from '../store/db.js';
 import { learnedInteractions } from '../services/interactionLearner.js';
+import { PRIMARY_FOCUS } from '../config.js';
 
 export const researchRouter = Router();
 
 /**
  * GET /api/research/cross-input — READ-ONLY cross-input interaction FOUNDATION.
  * Returns the labelled monitoring-scaffold watchlist for a focus instrument
- * (default NQ) plus the source-registry + graph summaries. Reuses the current
+ * (default MNQ — program primary focus; the NQ complex we trade) plus the source-registry + graph summaries. Reuses the current
  * watch-loop news-guard snapshot (no refetch) when available. Does NOT touch any
  * trading/gate behavior. Fails closed. Not financial advice.
  *
- *   ?focus=NQ   choose the focus instrument (default NQ)
+ *   ?focus=MNQ  choose the focus instrument (default MNQ — the NQ complex we trade)
  */
 researchRouter.get('/cross-input', (req, res) => {
-  const focus = String(req.query.focus || 'NQ').trim().toUpperCase();
+  const focus = String(req.query.focus || PRIMARY_FOCUS).trim().toUpperCase();
   // Reuse the latest watch snapshot's news-guard state instead of re-evaluating.
   let newsGuard = null;
   try { newsGuard = getWatchSnapshot()?.newsGuard || null; } catch { newsGuard = null; }

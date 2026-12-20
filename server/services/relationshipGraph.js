@@ -56,6 +56,15 @@ export function getInstrument(symbol) {
   return bySymbol.get(normalize(symbol)) || null;
 }
 
+/**
+ * The full-size parent of a micro contract (e.g. getParent('MES') === 'ES'), or
+ * null for a non-micro / unknown symbol. Micros share their parent's drivers.
+ */
+export function getParent(symbol) {
+  const node = bySymbol.get(normalize(symbol));
+  return node && node.parent ? node.parent : null;
+}
+
 /** All instrument nodes (copy). */
 export function listInstruments() {
   return INSTRUMENTS.map((i) => ({ ...i }));

@@ -29,11 +29,19 @@ export const EDGE_LABEL = 'ILLUSTRATIVE_PRIOR';
  * are NOT all in the tradeable Phase-1 universe (which is NASDAQ equities/ETFs).
  */
 export const INSTRUMENTS = [
-  // US equity index futures
+  // US equity index futures (full-size)
   { symbol: 'NQ', name: 'E-mini Nasdaq-100 future', class: 'index_future' },
   { symbol: 'ES', name: 'E-mini S&P 500 future', class: 'index_future' },
   { symbol: 'YM', name: 'E-mini Dow future', class: 'index_future' },
   { symbol: 'RTY', name: 'E-mini Russell 2000 future', class: 'index_future' },
+  // Micro E-mini index futures. `parent` links each micro to its full-size
+  // contract: a micro trades on the SAME underlying index at 1/10 the multiplier,
+  // so it tracks its parent tick-for-tick and SHARES the parent's drivers. The
+  // graph inherits the parent's intermarket drivers for a micro focus.
+  { symbol: 'MES', name: 'Micro E-mini S&P 500 future', class: 'index_future', parent: 'ES' },
+  { symbol: 'MNQ', name: 'Micro E-mini Nasdaq-100 future', class: 'index_future', parent: 'NQ' },
+  { symbol: 'MYM', name: 'Micro E-mini Dow future', class: 'index_future', parent: 'YM' },
+  { symbol: 'M2K', name: 'Micro E-mini Russell 2000 future', class: 'index_future', parent: 'RTY' },
   // Cross-asset / intermarket
   { symbol: 'DXY', name: 'U.S. Dollar Index', class: 'fx' },
   { symbol: 'US10Y', name: 'U.S. 10-year Treasury yield', class: 'rates' },

@@ -25,9 +25,10 @@
 //  object with an empty watchlist and monitoring:false — never throws, never
 //  fabricates data. Not financial advice.
 // =============================================================================
-import { getDrivers, getPeers, getInstrument, isKnown } from './relationshipGraph.js';
+import { getDrivers, getPeers, getInstrument, isKnown, getParent } from './relationshipGraph.js';
 import { getSource } from './sourceRegistry.js';
 import { evaluateNewsGuard } from './newsGuard.js';
+import { PRIMARY_FOCUS, ALWAYS_MONITORED } from '../config.js';
 
 /** The honesty note stamped on every watchlist output. */
 export const LEARNING_NOTE =
@@ -162,10 +163,10 @@ function scoreInteraction({ strengthPrior, direction, sources, newsGuard }) {
  *                                      has it; otherwise derived from newsGuard.
  * @returns a labelled watchlist object. FAILS CLOSED on any error.
  */
-export function buildCrossInputWatchlist({ focus = 'NQ', newsGuard, calendarState } = {}) {
+export function buildCrossInputWatchlist({ focus = PRIMARY_FOCUS, newsGuard, calendarState } = {}) {
   const generatedAt = new Date().toISOString();
   try {
-    const focusSym = String(focus || 'NQ').trim().toUpperCase();
+    const focusSym = String(focus || PRIMARY_FOCUS).trim().toUpperCase();
 
     // --- Fail closed: unknown focus instrument -> empty, labelled result -----
     if (!isKnown(focusSym)) {
@@ -189,7 +190,19 @@ export function buildCrossInputWatchlist({ focus = 'NQ', newsGuard, calendarStat
 
     // --- Assemble the related universe: drivers (things that move focus) +
     //     peers (siblings). Drivers first (they matter most to "what moves X").
-    const drivers = getDrivers(focusSym);
+    let drivers = getDrivers(focusSym);
+    // Micros (e.g. MNQ) have no direct driver edges — they share their full-size
+    // parent's drivers (same underlying index). Inherit the parent's drivers so a
+    // micro focus is monitored with the same intermarket set as its parent.
+    const parentSym = getParent(focusSym);
+    if (parentSym) {
+      const inherited = getDrivers(parentSym).map((d) => ({
+        ...d,
+        rationale: `${d.rationale} (inherited: ${focusSym} tracks full-size ${parentSym}).`,
+      }));
+      const have = new Set(drivers.map((d) => d.driver));
+      drivers = [...drivers, ...inherited.filter((d) => !have.has(d.driver))];
+    }
     const peers = getPeers(focusSym);
 
     // Merge into a single watchlist keyed by symbol (keep the strongest edge).
@@ -211,6 +224,24 @@ export function buildCrossInputWatchlist({ focus = 'NQ', newsGuard, calendarStat
         strengthPrior: p.strengthPrior ?? 0.5,
         relation: p.via === 'edge' ? 'peer' : 'peer-class',
         rationale: p.via === 'edge' ? 'Explicit peer edge.' : 'Same instrument class.',
+        label: 'ILLUSTRATIVE_PRIOR',
+      }, ng);
+    }
+
+    // Always-monitored co-instruments (per config.ALWAYS_MONITORED, e.g. NQ/ES/MES):
+    // these are the fixed supporting symbols we keep alongside the primary focus to
+    // make the best trade decision, so guarantee they are on the watchlist even if
+    // the graph didn't already surface them as a driver/peer. (Skip the focus itself.)
+    for (const sym of ALWAYS_MONITORED) {
+      const s = String(sym).trim().toUpperCase();
+      if (!s || s === focusSym || !isKnown(s) || byWatch.has(s)) continue;
+      addWatch(byWatch, s, {
+        role: 'peer',
+        direction: 'positive',
+        strengthPrior: 0.5,
+        relation: 'always-monitored',
+        rationale: 'Fixed supporting co-instrument (config.ALWAYS_MONITORED) — kept '
+          + 'on the watchlist alongside the primary focus for cross-checking decisions.',
         label: 'ILLUSTRATIVE_PRIOR',
       }, ng);
     }

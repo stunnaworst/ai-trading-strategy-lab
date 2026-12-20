@@ -13,6 +13,7 @@ import { accountsRouter } from './accounts.js';
 import { ingestionRouter } from './ingestion.js';
 import { agentsRouter } from './agents.js';
 import { journalRouter } from './journal.js';
+import { historicalRouter } from './historical.js';
 
 export const apiRouter = Router();
 
@@ -29,3 +30,4 @@ apiRouter.use('/accounts', accountsRouter);  // /api/accounts/* (profiles, prop 
 apiRouter.use('/ingestion', ingestionRouter); // /api/ingestion/* (Layer 1 market-news-ingestion: read-only status + items)
 apiRouter.use('/agents', agentsRouter);      // /api/agents/* (agent ecosystem: messages, blackboard, state — read-only, inform-only)
 apiRouter.use('/journal', journalRouter);    // /api/journal/* (daily trading journal — read-only, real data only)
+apiRouter.use('/historical', historicalRouter); // /api/historical/* (CSV historical-bars loader — REAL user-supplied OHLCV; upload/summary/bars)
