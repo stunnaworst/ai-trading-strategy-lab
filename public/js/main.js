@@ -16,6 +16,7 @@ import { refreshAudit, wireAudit } from './audit.js';
 import { renderModes } from './modes.js';
 import { startClock } from './clock.js';
 import { startWatchPanel } from './watch.js?v=3';  // ?v bumped when watch.js changes (cache-bust)
+import { startAgentEcosystemPanel } from './agentEcosystem.js?v=1';  // live agent coordination fabric
 import { renderAccounts } from './accounts.js';
 
 let currentResult = null;
@@ -142,6 +143,7 @@ async function init() {
   startTickLoop(); // harmless when there are no open positions
   startClock();       // B5 — header session-clock badge
   startWatchPanel();  // B6 — Live Watch panel (polls the watch-loop snapshot)
+  startAgentEcosystemPanel();  // Agent ecosystem panel (polls the coordination fabric)
   renderAccounts();   // D9–D12 — Accounts & Prop Rules panel
 }
 

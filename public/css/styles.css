@@ -463,6 +463,35 @@ select, input[type="url"], input[type="text"] {
 .watch-notable { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
 .watch-notable li { margin-bottom: 4px; }
 
+/* ---- Agent ecosystem panel ------------------------------------------------ */
+.agent-ecosystem { display: flex; flex-direction: column; gap: 12px; }
+.ae-agent-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.ae-agent-row {
+  display: grid; grid-template-columns: 150px 1fr auto; align-items: center; gap: 10px;
+  font-size: 13px; padding: 4px 0; border-bottom: 1px dashed var(--border-soft);
+}
+.ae-agent-name { font-weight: 700; }
+.ae-agent-finding { color: var(--text-dim); }
+.ae-feed { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; max-height: 340px; overflow-y: auto; }
+.ae-msg { border: 1px solid var(--border-soft); border-radius: 8px; padding: 8px 10px; background: var(--surface); }
+.ae-msg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ae-msg-from { font-weight: 700; }
+.ae-msg-topic { color: var(--text-dim); font-size: 12px; }
+.ae-msg-time { color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; margin-left: auto; }
+.ae-msg-label { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+.ae-msg-payload { font-size: 12px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.ae-type { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; padding: 1px 6px; border-radius: 6px; }
+.ae-type-finding { background: rgba(120,140,255,.16); color: #9fb0ff; border: 1px solid rgba(120,140,255,.4); }
+.ae-type-reaction { background: rgba(40,192,138,.14); color: var(--real); border: 1px solid rgba(40,192,138,.35); }
+.ae-type-alert { background: rgba(255,122,89,.18); color: var(--synthetic); border: 1px solid rgba(255,122,89,.4); }
+.ae-type-status { background: rgba(240,180,41,.16); color: var(--demo); border: 1px solid rgba(240,180,41,.4); }
+.ae-honesty { margin-top: 2px; font-style: italic; }
+
+@media (max-width: 720px) {
+  .ae-agent-row { grid-template-columns: 1fr auto; }
+  .ae-agent-finding { grid-column: 1 / -1; }
+}
+
 @media (max-width: 720px) {
   .clock-badge { font-size: 11px; }
   .watch-row { grid-template-columns: 70px 60px 1fr; }

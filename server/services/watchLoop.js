@@ -23,6 +23,7 @@ import { enforceFlatten } from '../risk/propRules.js';
 import { evaluateNewsGuard, auditNewsGuardTransition, refreshNewsCalendar } from './newsGuard.js';
 import { buildDecisionSupport } from './decisionSupport.js';
 import { recordObservations } from './interactionLearner.js';
+import { runAgentCycle } from './agents/ecosystem.js';
 
 // Cadence by session (ms). Faster only when it matters.
 const CADENCE = {
@@ -222,16 +223,28 @@ async function tick() {
     notable,
   };
 
-  // --- Phase 2: record REAL observed cross-input co-moves (fail-safe) ------
-  // Writes ≤1 OBSERVED row per seeded edge per trading day, only from REAL
-  // readings in this snapshot. Never throws into the loop; silent on no-op.
+  // --- Phase 2: record observed cross-input co-moves (fail-safe) -----------
+  // Writes ≤1 row per seeded edge per trading day. Records from REAL readings
+  // when a feed exists AND (per user directive) from SYNTHETIC readings too —
+  // each row tagged with its data_source so the two stay distinguishable.
+  // Never throws into the loop; silent on no-op.
   try {
-    const rec = recordObservations(snapshot);
+    const rec = await recordObservations(snapshot);
     if (rec && rec.recorded > 0) {
-      audit('watch', `Cross-input learning: recorded ${rec.recorded} REAL observed co-move(s) `
-        + `for ${rec.day}.`, { recorded: rec.recorded, day: rec.day }, 'watch');
+      audit('watch', `Cross-input learning: recorded ${rec.recorded} observed co-move(s) `
+        + `for ${rec.day} (${rec.dataSource || 'synthetic'}).`,
+        { recorded: rec.recorded, day: rec.day, dataSource: rec.dataSource }, 'watch');
     }
   } catch { /* learning must never crash the watch loop */ }
+
+  // --- Agent ecosystem: drive the communicating agents for this tick -------
+  // Each agent reads the snapshot, publishes a labelled finding to the bus
+  // (durably persisted), patches the shared blackboard, and may react to peers.
+  // INFORM-ONLY + fail-closed: runAgentCycle never throws, so a misbehaving
+  // agent can never crash or stall the watch loop. Cadence is unchanged.
+  try {
+    runAgentCycle(snapshot);
+  } catch { /* the ecosystem is fail-closed; never let it break the loop */ }
 
   scheduleNext(session);
 }

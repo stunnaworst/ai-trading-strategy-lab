@@ -2,14 +2,26 @@
 //  interactionLearner.js — PHASE 2, STEP 1: the first REAL learning increment on
 //  top of the cross-input FOUNDATION (relationshipGraph + crossInputMonitor).
 //
+//  SYNTHETIC LEARNING ENABLED (per user directive): originally this module
+//  REFUSED to record anything unless BOTH endpoints had a REAL reading. The user
+//  has explicitly approved letting the system learn off SYNTHETIC data while no
+//  real feed is wired. So it now ALSO records co-moves derived from the
+//  deterministic SYNTHETIC price bars (getOHLCV) — but every such row is stamped
+//  data_source:'synthetic', and learnedInteractions() hard-labels any rate that
+//  is derived wholly or partly from synthetic data as
+//  "LEARNED (SYNTHETIC/DEMO) — not a real market relationship", reporting the
+//  real-vs-synthetic observation counts behind each pair. Real and synthetic rows
+//  are always kept distinguishable; nothing synthetic can read as a real
+//  correlation. Real readings are always preferred/labelled as real when present.
+//
 //  WHAT THIS DOES (honestly):
 //   1. recordObservations(snapshot) — called once per watch-loop cycle. For each
-//      hand-seeded relationship EDGE whose BOTH endpoints have a REAL price
-//      reading in this cycle's macro snapshot, it writes ONE observed co-move
-//      row into `interaction_observations` PER TRADING DAY (deduped), labelled
-//      'OBSERVED'. It NEVER records from synthetic/illustrative readings, and it
-//      ignores moves below a small epsilon (no directional signal). This is the
-//      genuine data the foundation reserved an empty table for.
+//      hand-seeded relationship EDGE whose BOTH endpoints have a reading this
+//      cycle (REAL from the macro snapshot when a feed exists, else SYNTHETIC from
+//      getOHLCV), it writes ONE observed co-move row into
+//      `interaction_observations` PER TRADING DAY (deduped), tagged with its
+//      data_source. It ignores moves below a small epsilon (no directional
+//      signal).
 //
 //   2. learnedInteractions() — aggregates those observations into a MEASURED
 //      "agreement rate": of the distinct trading days we observed a pair, on how
@@ -33,6 +45,7 @@
 import { config } from '../config.js';
 import { EDGES } from './relationshipGraphSeed.js';
 import { easternIsoDate } from './marketClock.js';
+import { getOHLCV } from './dataService.js';
 import {
   insertInteractionObservation,
   loadInteractionObservations,
@@ -91,55 +104,79 @@ function observedDirection(a, b) {
   return (a >= 0) === (b >= 0) ? 'positive' : 'inverse';
 }
 
+/**
+ * Build a { INSTRUMENT: { changePct, source, kind:'synthetic' } } map for every
+ * instrument that appears in an EDGE, derived from the deterministic SYNTHETIC
+ * price bars (getOHLCV). Used (per user directive) so the system can learn while
+ * no real feed is wired. Only rows whose dataSource is genuinely 'synthetic' are
+ * included — nothing here is ever presented as real. Null-safe; never throws.
+ */
+async function syntheticReadings() {
+  const out = {};
+  const symbols = new Set();
+  for (const e of EDGES) { symbols.add(e.from); symbols.add(e.to); }
+
+  await Promise.all([...symbols].map(async (sym) => {
+    try {
+      const d = await getOHLCV(sym, 'daily');
+      if (d?.dataSource !== 'synthetic' || !Array.isArray(d.bars) || d.bars.length < 2) return;
+      const last = d.bars[d.bars.length - 1];
+      const prev = d.bars[d.bars.length - 2];
+      if (!prev?.close) return;
+      const changePct = ((last.close - prev.close) / prev.close) * 100;
+      out[sym] = { changePct, source: 'getOHLCV(SYNTHETIC)', kind: 'synthetic' };
+    } catch { /* skip a symbol that fails entirely */ }
+  }));
+  return out;
+}
+
 // ---------------------------------------------------------------------------
-//  recordObservations(snapshot) — write ≤1 OBSERVED row per edge per trading day.
-//  Returns a small summary; never throws.
+//  recordObservations(snapshot) — write ≤1 row per edge per trading day.
+//  Prefers REAL readings from the snapshot; falls back to SYNTHETIC (getOHLCV)
+//  per user directive. Each row is tagged with its data_source so real vs
+//  synthetic stay distinguishable. Async; returns a small summary; never throws.
 // ---------------------------------------------------------------------------
-export function recordObservations(snapshot) {
+export async function recordObservations(snapshot) {
   const L = config.learning || {};
   if (L.enabled === false) return { recorded: 0, skipped: 0, reason: 'learning disabled' };
 
   try {
-    const readings = realReadings(snapshot);
-    const symbols = Object.keys(readings);
-    if (symbols.length < 2) {
-      return { recorded: 0, skipped: 0, reason: 'fewer than 2 REAL readings this cycle' };
-    }
+    const realMap = realReadings(snapshot);               // REAL (feed) readings
+    const synthMap = await syntheticReadings();           // SYNTHETIC fallbacks
 
     const today = easternIsoDate();           // ET trading day key
     const eps = Number(L.recordEpsilonPct ?? 0.05);
 
     // Dedupe: load recent observations once and note which (from|to) pairs we
-    // already recorded TODAY, so repeated 30-min cycles don't double-count.
-    const recent = loadInteractionObservations(400);
+    // already recorded TODAY, so repeated cycles don't double-count.
+    const recent = loadInteractionObservations(600);
     const seenToday = new Set(
       recent
         .filter((r) => r.label === OBSERVED_LABEL && (r.windowLabel || '').startsWith(today))
         .map((r) => `${r.from}|${r.to}`),
     );
 
-    let recorded = 0;
-    let skipped = 0;
+    let recorded = 0, skipped = 0, realRows = 0, synthRows = 0;
 
     for (const e of EDGES) {
       const key = `${e.from}|${e.to}`;
       if (seenToday.has(key)) { skipped++; continue; }
 
-      const ra = readings[e.from];
-      const rb = readings[e.to];
-      if (!ra || !rb) { skipped++; continue; } // one side not REAL this cycle
+      // Prefer a REAL reading per endpoint; else use the SYNTHETIC one.
+      const ra = realMap[e.from] || synthMap[e.from];
+      const rb = realMap[e.to] || synthMap[e.to];
+      if (!ra || !rb) { skipped++; continue; } // one side has no reading at all
 
       // Ignore near-flat moves — no honest directional signal to record.
-      if (Math.abs(ra.changePct) < eps || Math.abs(rb.changePct) < eps) {
-        skipped++;
-        continue;
-      }
+      if (Math.abs(ra.changePct) < eps || Math.abs(rb.changePct) < eps) { skipped++; continue; }
 
       const obsDir = observedDirection(ra.changePct, rb.changePct);
 
-      // Agreement vs the prior: 1 if the observed sign relation matches the
-      // seeded direction, 0 if it contradicts it, null for lead-lag (a same-cycle
-      // sign cannot confirm/deny a lead-lag prior — recorded but not scored).
+      // A row is REAL only when BOTH endpoints are real; otherwise SYNTHETIC.
+      const bothReal = ra.kind !== 'synthetic' && rb.kind !== 'synthetic';
+      const dataSource = bothReal ? 'real' : 'synthetic';
+
+      // Agreement vs the prior: 1 match / 0 contradict / null for lead-lag.
       let agreement = null;
       if (e.direction === 'positive' || e.direction === 'inverse') {
         agreement = obsDir === e.direction ? 1 : 0;
@@ -153,19 +190,27 @@ export function recordObservations(snapshot) {
         windowLabel: `${today}|${snapshot?.session?.session || 'NA'}`,
         sourceIds: [ra.source, rb.source],
         label: OBSERVED_LABEL,
-        notes: `${e.from} ${ra.changePct}% / ${e.to} ${rb.changePct}% `
-          + `→ observed ${obsDir} vs prior ${e.direction}`,
+        dataSource,                                        // 'real' | 'synthetic'
+        notes: `${e.from} ${round2(ra.changePct)}% / ${e.to} ${round2(rb.changePct)}% `
+          + `→ observed ${obsDir} vs prior ${e.direction} [${dataSource.toUpperCase()}]`,
       });
       recorded++;
+      if (dataSource === 'real') realRows++; else synthRows++;
       seenToday.add(key);
     }
 
-    return { recorded, skipped, day: today, realSymbols: symbols.length };
+    // Summary data_source reflects what was actually written this cycle.
+    const ds = realRows > 0 && synthRows === 0 ? 'real'
+      : synthRows > 0 && realRows === 0 ? 'synthetic'
+        : recorded > 0 ? 'mixed' : 'none';
+    return { recorded, skipped, day: today, realRows, synthRows, dataSource: ds };
   } catch (err) {
     // Fail closed — never crash the watch loop over a learning write.
     return { recorded: 0, skipped: 0, error: err.message };
   }
 }
+
+function round2(v) { return v == null ? null : Math.round(v * 100) / 100; }
 
 // ---------------------------------------------------------------------------
 //  learnedInteractions() — aggregate observations into a MEASURED, WARMING_UP-
@@ -203,6 +248,11 @@ export function learnedInteractions() {
         scored.map((o) => (o.windowLabel || '').split('|')[0]).filter(Boolean),
       ).size;
 
+      // Real vs synthetic provenance of this pair's observations (honesty).
+      const realObs = obs.filter((o) => (o.dataSource ?? 'real') === 'real').length;
+      const synthObs = obs.filter((o) => o.dataSource === 'synthetic').length;
+      const hasSynthetic = synthObs > 0;
+
       const base = {
         from: key.split('|')[0],
         to: key.split('|')[1],
@@ -210,27 +260,37 @@ export function learnedInteractions() {
         priorStrength: prior ? prior.strengthPrior : null,
         observationDays: sampleDays,
         scoredDays,
+        realObservations: realObs,
+        syntheticObservations: synthObs,
       };
 
       if (scoredDays < minDays || scored.length === 0) {
         warming.push({
           ...base,
-          label: 'WARMING_UP',
+          label: hasSynthetic ? 'WARMING_UP (SYNTHETIC/DEMO)' : 'WARMING_UP',
           needDays: minDays,
-          note: `Need ${minDays} scored trading days; have ${scoredDays}.`,
+          note: `Need ${minDays} scored trading days; have ${scoredDays}`
+            + (hasSynthetic ? ` (incl. SYNTHETIC/DEMO observations — not a real relationship).` : '.'),
         });
         continue;
       }
 
       const agreementRate = +(scored.reduce((s, o) => s + o.observedScore, 0) / scored.length).toFixed(3);
+      // A rate derived wholly or partly from synthetic data is hard-labelled so it
+      // can NEVER read as a real measured market relationship.
+      const label = hasSynthetic ? 'LEARNED (SYNTHETIC/DEMO)' : 'OBSERVED_MEASURED';
       learned.push({
         ...base,
-        label: 'OBSERVED_MEASURED',
+        label,
+        learnedBasis: hasSynthetic
+          ? 'LEARNED (SYNTHETIC/DEMO) — not a real market relationship.'
+          : 'MEASURED from REAL observations.',
         agreementRate,                               // 0..1 measured
         observations: scored.length,
         priorConsistent: prior ? agreementRate >= 0.5 : null,
-        note: `Observed ${scored.length} scored co-moves over ${scoredDays} days; `
-          + `moved in the prior-implied (${prior ? prior.direction : '?'}) direction `
+        note: `${hasSynthetic ? '[SYNTHETIC/DEMO] ' : ''}Observed ${scored.length} scored co-moves `
+          + `over ${scoredDays} days (${realObs} real / ${synthObs} synthetic); moved in the `
+          + `prior-implied (${prior ? prior.direction : '?'}) direction `
           + `${Math.round(agreementRate * 100)}% of the time.`,
       });
     }
@@ -238,16 +298,30 @@ export function learnedInteractions() {
     learned.sort((a, b) => b.observations - a.observations);
     warming.sort((a, b) => b.scoredDays - a.scoredDays);
 
+    // Global real-vs-synthetic observation tallies (across all OBSERVED rows).
+    const realObservations = rows.filter((r) => r.label === OBSERVED_LABEL && (r.dataSource ?? 'real') === 'real').length;
+    const syntheticObservations = rows.filter((r) => r.label === OBSERVED_LABEL && r.dataSource === 'synthetic').length;
+    const anySynthetic = syntheticObservations > 0;
+
     return {
       ok: true,
-      status: learned.length ? 'ACTIVE_MEASURED' : 'WARMING_UP',
+      // If any learned pair draws on synthetic data, the whole status is flagged.
+      status: learned.length
+        ? (anySynthetic ? 'ACTIVE (SYNTHETIC/DEMO)' : 'ACTIVE_MEASURED')
+        : 'WARMING_UP',
       minObservationDays: minDays,
       totalObservations: safe(countInteractionObservations),
+      realObservations,
+      syntheticObservations,
       pairsMeasured: learned.length,
       pairsWarmingUp: warming.length,
       learned,
       warming,
-      note: LEARNED_NOTE,
+      note: anySynthetic
+        ? 'LEARNED (SYNTHETIC/DEMO) — one or more rates derive from SYNTHETIC data '
+          + '(enabled per user directive). These are NOT real market relationships. '
+          + 'Real and synthetic observations are counted separately. ' + LEARNED_NOTE
+        : LEARNED_NOTE,
     };
   } catch (err) {
     return {

@@ -255,7 +255,43 @@ db.exec(`
     label         TEXT NOT NULL DEFAULT 'OBSERVED',  -- OBSERVED (vs ILLUSTRATIVE priors)
     notes         TEXT
   );
+
+  -- agent_messages: APPEND-ONLY durable "who-said-what" trail for the agent
+  -- ecosystem (services/agents/*). Every message an agent publishes on the bus is
+  -- persisted here so the coordination fabric has an auditable history separate
+  -- from the human-facing audit_log. Like audit_log there is deliberately NO
+  -- update/delete helper — it is an append-only record. Each row carries its
+  -- data_source + honesty label so nothing synthetic can ever read as real.
+  CREATE TABLE IF NOT EXISTS agent_messages (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          TEXT NOT NULL,              -- ISO timestamp (stamped by the bus)
+    from_agent  TEXT NOT NULL,             -- publishing agent id (e.g. 'BreadthAgent')
+    type        TEXT NOT NULL,             -- finding | alert | reaction | status
+    topic       TEXT,                       -- short subject key (e.g. 'breadth', 'macro')
+    payload     TEXT,                       -- JSON string of structured details (nullable)
+    data_source TEXT,                       -- synthetic | real | illustrative | na
+    label       TEXT                        -- human-readable honesty label
+  );
 `);
+
+// ---------------------------------------------------------------------------
+//  Lightweight additive migrations for columns added after a table first
+//  shipped. node:sqlite has no "ADD COLUMN IF NOT EXISTS", so we introspect
+//  with PRAGMA table_info and ALTER only when the column is genuinely missing.
+//  Idempotent + safe to run on every boot.
+// ---------------------------------------------------------------------------
+function ensureColumn(table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
+}
+// interaction_observations gained a data_source column when SYNTHETIC learning
+// was enabled (per user directive). Existing rows predate synthetic learning —
+// under the old gate ONLY real-on-real co-moves were ever recorded — so they are
+// correctly backfilled as 'real'. New rows set it explicitly.
+ensureColumn('interaction_observations', 'data_source',
+  `data_source TEXT NOT NULL DEFAULT 'real'`);
 
 // ---------------------------------------------------------------------------
 //  Prepared statements (compiled once, reused — fast and safe from injection).
@@ -412,16 +448,25 @@ const stmtSelectHistoryRecent = db.prepare(
   `SELECT * FROM news_items_history ORDER BY published_at DESC LIMIT ?`,
 );
 
-// interaction_observations (future engine appends; read-only helpers for now).
+// interaction_observations — the cross-input learning engine appends co-move
+// rows here (real AND, since the user enabled it, synthetic — each row's
+// data_source keeps the two distinguishable).
 const stmtInsertObservation = db.prepare(`
   INSERT INTO interaction_observations
-    (ts, from_sym, to_sym, direction, observed_score, window_label, source_ids, label, notes)
-  VALUES (@ts, @from_sym, @to_sym, @direction, @observed_score, @window_label, @source_ids, @label, @notes)
+    (ts, from_sym, to_sym, direction, observed_score, window_label, source_ids, label, notes, data_source)
+  VALUES (@ts, @from_sym, @to_sym, @direction, @observed_score, @window_label, @source_ids, @label, @notes, @data_source)
 `);
 const stmtSelectObservations = db.prepare(
   `SELECT * FROM interaction_observations ORDER BY id DESC LIMIT ?`,
 );
 const stmtCountObservations = db.prepare(`SELECT COUNT(*) AS n FROM interaction_observations`);
+
+// agent_messages — APPEND-ONLY bus trail. Insert + flexible filtered select.
+const stmtInsertAgentMessage = db.prepare(`
+  INSERT INTO agent_messages (ts, from_agent, type, topic, payload, data_source, label)
+  VALUES (@ts, @from_agent, @type, @topic, @payload, @data_source, @label)
+`);
+const stmtCountAgentMessages = db.prepare(`SELECT COUNT(*) AS n FROM agent_messages`);
 
 // ---------------------------------------------------------------------------
 //  AUDIT (append-only). No update/delete helpers exist by design.
@@ -896,8 +941,9 @@ export function countRelationshipEdges() {
 }
 
 /**
- * Append a REAL observed-interaction record (for the FUTURE learning engine).
- * Not called in this milestone; provided so the engine has a ready writer.
+ * Append one observed-interaction (co-move) record for the cross-input learning
+ * engine. o.dataSource ('real' | 'synthetic') records the provenance so the two
+ * never get conflated downstream. Called by services/interactionLearner.js.
  */
 export function insertInteractionObservation(o) {
   stmtInsertObservation.run({
@@ -910,6 +956,9 @@ export function insertInteractionObservation(o) {
     source_ids: o.sourceIds == null ? null : JSON.stringify(o.sourceIds),
     label: o.label ?? 'OBSERVED',
     notes: o.notes ?? null,
+    // 'real' | 'synthetic' — keeps synthetic-derived learning distinguishable
+    // from (future) real-data learning. Defaults to 'real' for back-compat.
+    data_source: o.dataSource ?? 'real',
   });
 }
 
@@ -926,12 +975,66 @@ export function loadInteractionObservations(limit = 100) {
     sourceIds: r.source_ids ? safeParse(r.source_ids) : [],
     label: r.label,
     notes: r.notes,
+    dataSource: r.data_source ?? 'real',
   }));
 }
 
 /** Count of observed-interaction records (0 until the future engine runs). */
 export function countInteractionObservations() {
   return stmtCountObservations.get().n;
+}
+
+// ---------------------------------------------------------------------------
+//  AGENT MESSAGES (append-only bus trail). Insert + filtered load + count.
+//  No update/delete by design — mirrors the audit_log append-only contract.
+// ---------------------------------------------------------------------------
+
+/** Append one agent-bus message. Returns the DB-assigned integer id. */
+export function insertAgentMessage(m) {
+  const res = stmtInsertAgentMessage.run({
+    ts: m.ts ?? new Date().toISOString(),
+    from_agent: m.fromAgent ?? 'unknown',
+    type: m.type ?? 'status',
+    topic: m.topic ?? null,
+    payload: m.payload == null ? null : JSON.stringify(m.payload),
+    data_source: m.dataSource ?? 'na',
+    label: m.label ?? null,
+  });
+  return Number(res.lastInsertRowid);
+}
+
+/**
+ * Load recent agent messages, newest first. All filters optional:
+ *   since     — only rows with id > since (for incremental UI polling)
+ *   limit     — max rows (default 100)
+ *   fromAgent — exact agent id
+ *   type      — exact message type
+ * Built dynamically but with bound params only (injection-safe).
+ */
+export function loadAgentMessages({ since, limit = 100, fromAgent, type } = {}) {
+  const where = [];
+  const params = [];
+  if (since != null) { where.push('id > ?'); params.push(Number(since)); }
+  if (fromAgent) { where.push('from_agent = ?'); params.push(String(fromAgent)); }
+  if (type) { where.push('type = ?'); params.push(String(type)); }
+  const sql = `SELECT * FROM agent_messages${where.length ? ' WHERE ' + where.join(' AND ') : ''}`
+    + ` ORDER BY id DESC LIMIT ?`;
+  params.push(Number(limit) || 100);
+  return db.prepare(sql).all(...params).map((r) => ({
+    id: r.id,
+    ts: r.ts,
+    fromAgent: r.from_agent,
+    type: r.type,
+    topic: r.topic,
+    payload: r.payload ? safeParse(r.payload) : null,
+    dataSource: r.data_source,
+    label: r.label,
+  }));
+}
+
+/** Count of agent-bus messages ever recorded. */
+export function countAgentMessages() {
+  return stmtCountAgentMessages.get().n;
 }
 
 // ---- tiny internal helpers -------------------------------------------------

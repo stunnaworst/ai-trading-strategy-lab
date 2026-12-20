@@ -6,7 +6,7 @@
   <title>AI Trading Strategy Lab — Phase 1 (Demo)</title>
   <meta name="description" content="A portfolio-quality demo: real market data, a visible multi-agent research/backtest pipeline, and simulated demo trading with real risk controls." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="stylesheet" href="/css/styles.css?v=3" />
+  <link rel="stylesheet" href="/css/styles.css?v=4" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>" />
 </head>
 <body>
@@ -141,6 +141,16 @@
         <div id="agents" class="agent-grid"></div>
       </section>
 
+      <!-- ============ Agent ecosystem (live coordination fabric) ============ -->
+      <section class="panel span-12" aria-label="Agent ecosystem">
+        <h2 class="panel-title">🧬 Agent ecosystem
+          <span class="hint">(agents publish findings &amp; react to each other every tick — <span class="tag tag-demo">DEMO</span> inform-only, <span class="tag tag-synthetic">SYNTHETIC</span>)</span>
+        </h2>
+        <div id="agent-ecosystem" class="agent-ecosystem">
+          <p class="empty">Ecosystem warming up… the first agent messages appear within a few seconds.</p>
+        </div>
+      </section>
+
       <!-- Research map -->
       <section class="panel span-6" aria-label="Research map">
         <h2 class="panel-title">🕸️ Research map</h2>
@@ -219,6 +229,6 @@
 
   <!-- Chart.js vendored locally (no CDN dependency at runtime). -->
   <script src="/vendor/chart.umd.min.js"></script>
-  <script type="module" src="/js/main.js?v=3"></script>
+  <script type="module" src="/js/main.js?v=4"></script>
 </body>
 </html>

@@ -50,6 +50,10 @@ export const api = {
   kbManifest: () => jsonFetch('/api/market/kb/manifest'),
   watch: () => jsonFetch('/api/market/watch'),
 
+  // ---- Agent ecosystem (coordination fabric — read-only, inform-only) ----
+  agentsState: (since, limit = 40) =>
+    jsonFetch(`/api/agents/state?${since != null ? `since=${since}&` : ''}limit=${limit}`),
+
   // ---- Accounts & prop rules (D9–D12) ----
   accounts: () => jsonFetch('/api/accounts'),
   accountPresets: () => jsonFetch('/api/accounts/presets'),
