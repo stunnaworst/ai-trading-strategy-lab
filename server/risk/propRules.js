@@ -69,6 +69,8 @@ export function ruleConfig() {
     flattenByET: acct.flattenByET,
     noHedging: acct.rules?.noHedging ?? true,
     tenSecondRule: acct.rules?.tenSecondRule ?? true,
+    minHoldSeconds: config.risk.minHoldSeconds ?? 11,
+    tradeCooldownSeconds: config.risk.tradeCooldownSeconds ?? 60,
     modelled: acct.config?.modelled ?? true,
     rulesAsOf: acct.config?.rulesAsOf ?? 'Nov 2026',
     verifyAt: acct.config?.verifyAt ?? 'Tradeify Help Center',
@@ -162,6 +164,67 @@ function correlatedWith(symbol) {
   const up = String(symbol || '').toUpperCase();
   for (const g of CORRELATION_GROUPS) if (g.includes(up)) return g;
   return [up];
+}
+
+// ---------------------------------------------------------------------------
+//  Trade-frequency guards (ENFORCED) — anti-HFT cooldown + minimum hold.
+//
+//  Two distinct, enforced guards (NOT the reporting-only 10-second rule above):
+//    • COOLDOWN  — a minimum number of seconds between successive ENTRIES, so the
+//      system cannot fire trades in rapid succession (high-frequency trading).
+//      Measured from the most recent entry (max openedAt across all positions).
+//      Enforced as a BLOCK in preTradeCheck() — the single entry gate.
+//    • MIN HOLD  — every trade must stay open at least minHoldSeconds before a
+//      discretionary stop-loss / take-profit exit may close it. Enforced in the
+//      demo tick() close loop. IMPORTANT: compliance/safety flattens
+//      (flatten-by-deadline, same-trading-day, trailing-DD HARD breach) OVERRIDE
+//      min-hold and are NOT gated — those live in enforceFlatten/enforceRealtime,
+//      so gating only tick()'s stop/TP path keeps that override intact.
+// ---------------------------------------------------------------------------
+
+/** Epoch-ms of the most recent ENTRY across all positions (0 if none). */
+function lastEntryAtMs() {
+  let latest = 0;
+  for (const p of state.positions) {
+    if (!p.openedAt) continue;
+    const t = new Date(p.openedAt).getTime();
+    if (Number.isFinite(t) && t > latest) latest = t;
+  }
+  return latest;
+}
+
+/** Cooldown status for the anti-HFT between-entries guard. */
+export function cooldownStatus() {
+  const cooldownSeconds = config.risk.tradeCooldownSeconds ?? 60;
+  const last = lastEntryAtMs();
+  if (!last) {
+    return { cooldownSeconds, lastEntryAt: null, elapsedSec: null, remainingSec: 0, ok: true };
+  }
+  const elapsedSec = (Date.now() - last) / 1000;
+  const remainingSec = Math.max(0, Math.ceil(cooldownSeconds - elapsedSec));
+  return {
+    cooldownSeconds,
+    lastEntryAt: new Date(last).toISOString(),
+    elapsedSec: +elapsedSec.toFixed(1),
+    remainingSec,
+    ok: remainingSec <= 0,
+  };
+}
+
+/** True once a position has been open long enough for a discretionary exit. */
+export function holdOk(pos) {
+  const minHoldSeconds = config.risk.minHoldSeconds ?? 11;
+  if (!pos || !pos.openedAt) return true; // fail-open only on missing data (can't age-gate)
+  const ageSec = (Date.now() - new Date(pos.openedAt).getTime()) / 1000;
+  return ageSec >= minHoldSeconds;
+}
+
+/** Seconds a position still has to wait before min-hold is satisfied (0 if met). */
+export function minHoldRemainingSec(pos) {
+  const minHoldSeconds = config.risk.minHoldSeconds ?? 11;
+  if (!pos || !pos.openedAt) return 0;
+  const ageSec = (Date.now() - new Date(pos.openedAt).getTime()) / 1000;
+  return Math.max(0, +(minHoldSeconds - ageSec).toFixed(1));
 }
 
 /** Trades (closed positions) grouped into per-ET-day net PnL for consistency. */
@@ -311,6 +374,32 @@ export function evaluateRules() {
       sameTradingDayNote: 'Every trade must be closed in the same ET trading day it opened; any position still open from a prior trading day is force-flattened.',
     },
     noHedging: { enabled: cfg.noHedging, openPositions: openSides },
+    frequencyGuards: (() => {
+      const cd = cooldownStatus();
+      const minHoldSeconds = config.risk.minHoldSeconds ?? 11;
+      // Youngest open position: how long until a discretionary exit is allowed.
+      const open = state.positions.filter((p) => p.status === 'open' && p.openedAt);
+      let youngestRemaining = 0;
+      for (const p of open) {
+        const r = minHoldRemainingSec(p);
+        if (r > youngestRemaining) youngestRemaining = r;
+      }
+      return {
+        enforced: true,
+        severity: 'ENFORCED',
+        cooldownSeconds: cd.cooldownSeconds,
+        cooldownRemainingSec: cd.remainingSec,
+        cooldownOk: cd.ok,
+        lastEntryAt: cd.lastEntryAt,
+        minHoldSeconds,
+        openPositions: open.length,
+        minHoldRemainingSec: youngestRemaining,
+        note: cd.ok
+          ? `Ready: ${cd.cooldownSeconds}s anti-HFT cooldown clear; each trade held ≥ ${minHoldSeconds}s before a stop/TP exit.`
+          : `Cooldown: ${cd.remainingSec}s until the next entry is allowed (anti-HFT ${cd.cooldownSeconds}s between trades).`,
+        overrideNote: 'Compliance/safety flattens (deadline, same-trading-day, trailing-DD breach) override the minimum hold.',
+      };
+    })(),
   };
 }
 
@@ -341,6 +430,13 @@ export function preTradeCheck({ side = 'long', symbol, riskAmount = 0 } = {}) {
         blocks.push(`No-hedging: an open ${pos.side.toUpperCase()} ${pos.symbol} conflicts with a new ${side.toUpperCase()} ${symbol}.`);
       }
     }
+  }
+
+  // Anti-HFT cooldown: block a new entry until enough time has passed since the
+  // most recent entry. Prevents firing trades in rapid succession.
+  const cd = cooldownStatus();
+  if (!cd.ok) {
+    blocks.push(`Cooldown: wait ${cd.remainingSec}s before the next entry (anti-HFT, ${cd.cooldownSeconds}s minimum between trades).`);
   }
 
   // Risk-vs-remaining-budget warnings (informational for the gate).

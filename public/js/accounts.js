@@ -56,6 +56,7 @@ function statusRow(label, obj, extra = '') {
 function renderStatus(s) {
   if (!s || !s.ok) return '<p class="muted">No active account.</p>';
   const td = s.trailingDrawdown, dll = s.dailyLossLimit, c = s.consistency, t = s.tenSecondRule;
+  const fg = s.frequencyGuards;
   const tenKind = t.ok ? 'good' : 'warn';
   const consKind = !c.applicable ? 'good' : (c.payoutEligible ? 'good' : 'warn');
   const flags = (t.subTenSecondTrades || []).length;
@@ -83,6 +84,15 @@ function renderStatus(s) {
         <div class="rule-name">No hedging <span class="rule-sev">${s.noHedging.enabled ? 'ON' : 'OFF'}</span></div>
         <div class="rule-note">Opposing positions in NQ/MNQ/ES/MES are blocked. Open now: ${s.noHedging.openPositions.length}.</div>
       </div>
+      ${fg ? `
+      <div class="rule-row rule-${fg.cooldownOk ? 'good' : 'warn'}">
+        <div class="rule-name">Anti-HFT cooldown <span class="rule-sev">ENFORCED</span></div>
+        <div class="rule-note">Minimum ${fg.cooldownSeconds}s between entries. ${fg.cooldownOk ? 'Ready — no cooldown active.' : `Waiting ${fg.cooldownRemainingSec}s before the next entry.`}</div>
+      </div>
+      <div class="rule-row rule-good">
+        <div class="rule-name">Minimum hold <span class="rule-sev">ENFORCED</span></div>
+        <div class="rule-note">Each trade stays open ≥ ${fg.minHoldSeconds}s before a stop/take-profit exit${fg.openPositions && fg.minHoldRemainingSec > 0 ? ` (youngest open: ${fg.minHoldRemainingSec}s to go)` : ''}. Compliance/safety flattens override this.</div>
+      </div>` : ''}
       <div class="rule-actions">
         <button class="btn btn-small" id="rules-refresh">Refresh status</button>
         <button class="btn btn-small btn-ghost" id="rules-reset">Reset prop state (demo)</button>

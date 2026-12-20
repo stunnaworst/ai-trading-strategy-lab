@@ -17,7 +17,7 @@ import { renderModes } from './modes.js';
 import { startClock } from './clock.js';
 import { startWatchPanel } from './watch.js?v=3';  // ?v bumped when watch.js changes (cache-bust)
 import { startAgentEcosystemPanel } from './agentEcosystem.js?v=1';  // live agent coordination fabric
-import { renderAccounts } from './accounts.js';
+import { renderAccounts } from './accounts.js?v=2';  // ?v bumped when accounts.js changes (cache-bust)
 
 let currentResult = null;
 

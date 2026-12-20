@@ -7,12 +7,13 @@
 //  to market and closes them when a stop/take-profit is hit. Everything is
 //  labelled DEMO and flows through the same risk controls as real trading would.
 // =============================================================================
+import { config } from '../config.js';
 import { state, nextId, persistDeployment } from '../store/store.js';
 import { audit } from '../store/audit.js';
 import {
   openDemoPosition, closeDemoPosition, markToMarket, canTrade, enforceDailyLossLimit,
 } from '../risk/riskManager.js';
-import { preTradeCheck, enforceRealtime, enforceFlatten } from '../risk/propRules.js';
+import { preTradeCheck, enforceRealtime, enforceFlatten, holdOk } from '../risk/propRules.js';
 import { evaluateNewsGuard } from './newsGuard.js';
 
 // Deterministic-ish price walk per symbol (seeded by a counter for visible motion).
@@ -236,10 +237,26 @@ export function tick() {
 
   markToMarket(priceMap);
 
-  // Close on stop / take-profit.
+  // Close on stop / take-profit — but only after the MINIMUM HOLD has elapsed.
+  // A discretionary stop/TP exit is deferred until the position is at least
+  // config.risk.minHoldSeconds old (holdOk). Compliance/safety flattens
+  // (deadline, same-trading-day, trailing-DD breach) run below and OVERRIDE this
+  // age gate, so a safety flatten is never blocked by the minimum hold.
   for (const p of open) {
     const px = priceMap[p.symbol];
     if (px == null) continue;
+    const wantsExit = px <= p.stop || px >= p.takeProfit;
+    if (wantsExit && !holdOk(p)) {
+      // Youngest discretionary exit is deferred; log once per position to avoid
+      // per-tick spam, then skip until the minimum hold is satisfied.
+      if (!p.minHoldDeferred) {
+        p.minHoldDeferred = true;
+        audit('demoTrading',
+          `Minimum-hold: deferring ${p.symbol} ${px <= p.stop ? 'stop-loss' : 'take-profit'} exit until the trade is ≥ ${config.risk.minHoldSeconds ?? 11}s old.`,
+          { positionId: p.id, symbol: p.symbol }, 'demoTrading');
+      }
+      continue;
+    }
     if (px <= p.stop) closeDemoPosition(p.id, p.stop, 'stop-loss');
     else if (px >= p.takeProfit) closeDemoPosition(p.id, p.takeProfit, 'take-profit');
   }

@@ -45,6 +45,22 @@ export const config = {
     atrStopMultiple: 2.0,         // stop distance = 2 * ATR
     atrTakeProfitMultiple: 3.0,   // take-profit = 3 * ATR (1.5 R:R)
     dailyLossLimitPct: 0.05,      // halt demo trading at -5% daily
+
+    // --- Anti-HFT / frequency guards (owner-specified) ----------------------
+    // These are ENFORCED server-side on the DEMO book (not just reporting):
+    //  • minHoldSeconds — every demo trade must stay open at least this long
+    //    before a DISCRETIONARY exit (stop-loss / take-profit) is allowed to
+    //    close it. A trade that touches its stop/TP sooner is held until it
+    //    reaches this age, then the exit is evaluated on the next tick.
+    //    Compliance / safety flattens (flatten-by-deadline, same-trading-day
+    //    rule, news-guard, and the HARD trailing-drawdown breach) OVERRIDE this
+    //    minimum — a minimum hold must never trap the account past a hard breach.
+    //  • tradeCooldownSeconds — minimum time between demo ENTRIES. A new entry
+    //    is blocked until this many seconds have passed since the most recent
+    //    entry, so the system cannot fire off trades in rapid succession
+    //    (avoids high-frequency trading). Both are adjustable here.
+    minHoldSeconds: 11,           // each trade must be open >= 11s before a stop/TP exit
+    tradeCooldownSeconds: 60,     // >= 60s cooldown between entries (anti-HFT)
   },
 
   // Phase 2 — cross-input interaction LEARNING (observation layer).
