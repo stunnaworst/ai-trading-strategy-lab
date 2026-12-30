@@ -1,10 +1,13 @@
 // =============================================================================
-//  pipeline.js — The visible 7-stage analysis run, on TradingView bars.
+//  pipeline.js — The visible 7-stage analysis run, on real futures bars.
 //
 //  Stages (each queued -> running -> done, with streamed log lines): 1 Price
 //  data, 2 Research, 3 Strategies, 4 Risk checks, 5 Agent voting, 6 Approval,
 //  7 Monitoring. There is no backtest: strategies are judged on the current
 //  market and practised on the demo.
+//
+//  The agent uses the same run without the pauses (analyse), so its decisions
+//  and yours come from identical checks.
 //
 //  A run is driven asynchronously with short, perceptible delays so each AI
 //  step is genuinely visible. Progress is pushed to subscribers (SSE) via a
@@ -24,6 +27,9 @@ import { computeInternals } from './internals.js';
 import { getMacroContext } from './macro.js';
 import { getSession } from './marketClock.js';
 import { citeLabel } from './knowledge.js';
+import { getMeta } from '../store/db.js';
+
+const agentMode = () => getMeta('approvalMode') !== 'manual';
 
 // Small helper: append a "(KB file:Lline)" citation to a stream line when the
 // knowledge base has a relevant snippet, so each stage shows WHAT + WHY tied to
@@ -32,8 +38,6 @@ const kbTag = (topic) => {
   const c = citeLabel(topic);
   return c ? ` [KB ${c}]` : '';
 };
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** @type {Map<string, object>} runId -> run record */
 const runs = new Map();
@@ -44,7 +48,7 @@ const STAGE_DEFS = [
   { key: 'strategy', name: 'Strategies' },
   { key: 'risk', name: 'Risk checks' },
   { key: 'voting', name: 'Agent voting' },
-  { key: 'deploy', name: 'Your approval' },
+  { key: 'deploy', name: 'Approval' },
   { key: 'monitor', name: 'Monitoring' },
 ];
 
@@ -73,6 +77,16 @@ export function startRun({ symbol = PRIMARY_FOCUS, timeframe = TRADINGVIEW.defau
   return run;
 }
 
+/** The agent's version: same steps, no pauses, no audit lines. Returns the result. */
+export async function analyse({ symbol, timeframe }) {
+  const run = {
+    id: nextId('run'), symbol, timeframe, quiet: true, status: 'running',
+    stages: STAGE_DEFS.map((s) => ({ ...s, status: 'queued', logs: [] })), emitter: new EventEmitter(),
+  };
+  await execute(run, { symbol, timeframe, research: null });
+  return run.result;
+}
+
 /** Internal: emit a log line on a stage and push to subscribers. */
 function log(run, stageKey, line) {
   const stage = run.stages.find((s) => s.key === stageKey);
@@ -89,7 +103,9 @@ function setStatus(run, stageKey, status) {
 
 /** The main staged execution. Mutates ctx as agents run. */
 async function execute(run, { symbol, timeframe, research }) {
-  const d = config.pipelineStepDelayMs;
+  const d = run.quiet ? 0 : config.pipelineStepDelayMs;
+  const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : null);
+  const note = (...a) => { if (!run.quiet) audit(...a); };
   const ctx = { symbol, timeframe, research, agentResults: {} };
   const agentOutputs = []; // collected agent cards for the UI
 
@@ -100,16 +116,16 @@ async function execute(run, { symbol, timeframe, research }) {
     return res;
   };
 
-  audit('pipeline', `Pipeline run started for ${symbol} (${timeframe})`, { runId: run.id });
+  note('pipeline', `Pipeline run started for ${symbol} (${timeframe})`, { runId: run.id });
 
   // ---- Stage 1: Data ingestion -------------------------------------------
   setStatus(run, 'ingest', 'running');
-  log(run, 'ingest', `Reading ${timeframe} bars for ${symbol} from the TradingView feed...`);
+  log(run, 'ingest', `Reading ${timeframe} bars for ${symbol} from the price feed...`);
   await sleep(d);
   const data = await getOHLCV(symbol, timeframe);
   ctx.data = data;
   ctx.bars = data.bars;
-  if (!data.bars.length) throw new Error('No TradingView bars available.');
+  if (!data.bars.length) throw new Error('No price bars available.');
   log(run, 'ingest', `Read ${data.bars.length} finished bars. Feed: ${data.feedState}.`);
   log(run, 'ingest', data.note);
   await sleep(d / 2);
@@ -186,19 +202,19 @@ async function execute(run, { symbol, timeframe, research }) {
   await sleep(d);
   const { votes, consensus } = buildVotes(ctx);
   log(run, 'voting', `Votes — ${consensus.approve} approve / ${consensus.hold} hold / ${consensus.reject} reject. Consensus ${consensus.score}% (${consensus.label}).`);
-  votes.forEach((v) => audit('vote', `${v.name} voted ${v.vote.toUpperCase()} (${Math.round(v.confidence * 100)}%)`, { vote: v.vote }, v.agentId));
+  votes.forEach((v) => note('vote', `${v.name} voted ${v.vote.toUpperCase()} (${Math.round(v.confidence * 100)}%)`, { vote: v.vote }, v.agentId));
   setStatus(run, 'voting', 'done');
 
   // ---- Stage 6: Deployment (to DEMO) -------------------------------------
   setStatus(run, 'deploy', 'running');
-  log(run, 'deploy', 'Nothing opens on its own. Review a strategy to see its size, stop and checks.');
+  log(run, 'deploy', agentMode() ? 'The agent checks every new 5-minute bar and approves a demo trade only when all its rules pass.' : 'Nothing opens on its own. Review a strategy to see its size, stop and checks.');
   await sleep(d);
-  log(run, 'deploy', 'Waiting for your approval.');
+  log(run, 'deploy', agentMode() ? 'You can still review and approve a setup yourself.' : 'Waiting for your approval.');
   setStatus(run, 'deploy', 'done');
 
   // ---- Stage 7: Live monitoring ------------------------------------------
   setStatus(run, 'monitor', 'running');
-  log(run, 'monitor', 'Approved demo trades fill on the next TradingView bar and appear under Demo trades.');
+  log(run, 'monitor', 'Approved demo trades fill on the next 1-minute bar and appear under Demo trades.');
   await sleep(d / 2);
   setStatus(run, 'monitor', 'done');
 
@@ -233,8 +249,9 @@ async function execute(run, { symbol, timeframe, research }) {
   };
   run.result = result;
   run.status = 'done';
-  state.lastRun = result;
-  audit('pipeline', `Pipeline run complete for ${symbol}: ${strategies.length} strategies, consensus ${consensus.score}%`, { runId: run.id });
+  state.recentRuns = [...state.recentRuns, result].slice(-12);
+  if (!run.quiet) state.lastRun = result; // the agent sets it once it has picked
+  note('pipeline', `Pipeline run complete for ${symbol}: ${strategies.length} strategies, consensus ${consensus.score}%`, { runId: run.id });
   run.emitter.emit('event', { type: 'done', result });
 }
 

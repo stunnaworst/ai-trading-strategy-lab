@@ -1,11 +1,13 @@
 // =============================================================================
-//  tradingview.js — the demo's price feed.
+//  tradingview.js — the price book, and the optional TradingView webhook.
 //
-//  TradingView has no market-data API, so prices arrive the supported way: a
-//  Pine script on the owner's own chart fires one alert per minute, and
-//  TradingView posts the bars for NQ, MNQ, ES and MES to our webhook.
+//  The bars normally come from the free feed (freeFeed.js calls ingestFree).
+//  The webhook is the optional second way in: a Pine script on the owner's own
+//  paid TradingView plan posts the bars. While it is sending, it is used instead
+//  of the free feed and the agent does not approve trades, because TradingView's
+//  terms do not allow automated decisions on its data (see autopilot.js).
 //
-//  Message (one JSON object per alert):
+//  Webhook message (one JSON object per alert):
 //    { "v":1, "key":"<webhook key>", "tf":"1",
 //      "bars": { "MNQ": { "pv":2, "tick":0.25, "b":[[tMin,o,h,l,c,v], ...] }, ... } }
 //    tMin = bar OPEN time in minutes since 1970 UTC.
@@ -15,9 +17,9 @@
 //  value or tick disagrees with ours is blocked from trading. No message for 3
 //  minutes means "stale" and new entries stop. Prices are never made up.
 // =============================================================================
-import { TRADINGVIEW } from '../config.js';
+import { TRADINGVIEW, FREE_FEED } from '../config.js';
 import { TRADEABLE, contractSpec, onTick } from './contracts.js';
-import { upsertTvBars, loadTvBars, pruneTvBars, getMeta, setMeta } from '../store/db.js';
+import { upsertTvBars, loadTvBars, pruneTvBars, deleteTvBars, getMeta, setMeta } from '../store/db.js';
 import { audit } from '../store/audit.js';
 import { futuresSession, tradingDayKey } from './marketClock.js';
 
@@ -29,15 +31,25 @@ const KEEP_IN_MEMORY = 2000;
 const book = new Map();
 for (const c of TRADEABLE) book.set(c.symbol, loadTvBars(c.symbol, KEEP_IN_MEMORY));
 
-let lastMessageAt = Number(getMeta('tvLastMessageAt')) || 0;
+let lastMessageAt = Number(getMeta('tvLastMessageAt')) || 0; // TradingView only
+let lastFreeAt = Number(getMeta('freeLastAt')) || 0;         // free feed only
+
+export const SOURCES = { cnbc: 'Free futures feed (CNBC)', tradingview: 'TradingView alerts' };
+/** TradingView is in use while its messages are recent. */
+export const tradingViewActive = (now = Date.now()) => lastMessageAt > 0 && now - lastMessageAt <= TRADINGVIEW.messageStaleMs;
+export const activeSource = (now = Date.now()) => (tradingViewActive(now) ? 'tradingview' : 'cnbc');
+
 // Contract values TradingView reported, kept across restarts for the size check.
 let specs = {};
 try { specs = JSON.parse(getMeta('tvSpecs') || '{}'); } catch { specs = {}; }
 let lastPruneAt = 0;
 const listeners = [];
+const rollListeners = [];
 
 /** Register a callback that receives { symbol: changedBars[] } per message. */
 export function onBars(fn) { listeners.push(fn); }
+/** Register a callback that receives [symbols] just before a contract change. */
+export function onContractChange(fn) { rollListeners.push(fn); }
 
 // ---------------------------------------------------------------------------
 //  Validation
@@ -103,19 +115,46 @@ export function ingest(msg, now = Date.now()) {
     specs[symbol] = { pv: s.pv, tick: s.tick, match, checkedAt: new Date(now).toISOString() };
   }
 
-  const changed = upsertTvBars(Object.fromEntries(Object.entries(parsed).map(([k, s]) => [k, s.bars])), now);
-  for (const [symbol, bars] of Object.entries(changed)) mergeIntoMemory(symbol, bars);
-
   if (!lastMessageAt || now - lastMessageAt > TRADINGVIEW.messageStaleMs) {
     audit('data', 'TradingView feed connected: bars are arriving.', { contracts: Object.keys(parsed) }, 'tradingview');
   }
   lastMessageAt = now;
   setMeta('tvLastMessageAt', now);
   setMeta('tvSpecs', JSON.stringify(specs));
-  if (now - lastPruneAt > 6 * 3600_000) { lastPruneAt = now; pruneTvBars(now - TRADINGVIEW.retentionMs); }
+  return { ok: true, accepted: store(Object.fromEntries(Object.entries(parsed).map(([k, s]) => [k, s.bars])), now) };
+}
 
+/** Save bars, update memory and hand the new ones to the trading engine. */
+function store(bySymbol, now) {
+  const changed = upsertTvBars(bySymbol, now);
+  for (const [symbol, bars] of Object.entries(changed)) mergeIntoMemory(symbol, bars);
+  if (now - lastPruneAt > 6 * 3600_000) { lastPruneAt = now; pruneTvBars(now - TRADINGVIEW.retentionMs); }
   for (const fn of listeners) fn(changed, now);
-  return { ok: true, accepted: Object.values(changed).reduce((n, b) => n + b.length, 0) };
+  return Object.values(changed).reduce((n, b) => n + b.length, 0);
+}
+
+/**
+ * Store finished bars from the free feed.
+ * @param {Array<{root, symbols, contract, bars}>} batches one per index
+ */
+export function ingestFree(batches, now = Date.now()) {
+  const bySymbol = {};
+  for (const { root, symbols, contract, bars } of batches) {
+    // When the front contract changes, prices jump. Old bars would make a false
+    // signal and a false profit or loss, so they are dropped first.
+    const known = getMeta(`feedContract:${root}`);
+    if (known && known !== contract) {
+      for (const fn of rollListeners) fn(symbols);
+      for (const s of symbols) { deleteTvBars(s); book.set(s, []); }
+      audit('data', `${root} moved to a new contract month (${known} to ${contract}). Older bars were cleared.`, {}, 'feed');
+    }
+    if (known !== contract) setMeta(`feedContract:${root}`, contract);
+    for (const s of symbols) bySymbol[s] = bars;
+  }
+  if (now - lastFreeAt > TRADINGVIEW.messageStaleMs) audit('data', 'Free price feed connected: NQ and ES futures bars are arriving.', {}, 'feed');
+  lastFreeAt = now;
+  setMeta('freeLastAt', now);
+  return store(bySymbol, now);
 }
 let lastRejectAt = 0;
 
@@ -167,20 +206,27 @@ export function aggregate(bars, minutes) {
  */
 export function feedStatus(symbol, now = Date.now()) {
   const bar = lastBar(symbol);
-  const spec = specs[symbol];
-  const base = { symbol, lastBarAt: bar ? bar.t + MIN : null, bars: minuteBars(symbol).length, spec: spec || null };
-  if (!bar) return { ...base, state: 'waiting', usable: false, note: 'Waiting for the first TradingView message.' };
+  const source = activeSource(now);
+  const tv = source === 'tradingview';
+  const spec = tv ? specs[symbol] : null; // only TradingView reports contract values
+  const base = { source, symbol, lastBarAt: bar ? bar.t + MIN : null, bars: minuteBars(symbol).length, spec: spec || null };
+  if (!bar) return { ...base, state: 'waiting', usable: false, note: 'Waiting for the first prices.' };
   if (spec && !spec.match) return { ...base, state: 'mismatch', usable: false, note: 'TradingView reports different contract values, so this contract is blocked.' };
   const lagMs = Math.max(0, now - (bar.t + MIN));
   const sess = futuresSession(new Date(now), '17:00');
   if (!sess.open) return { ...base, lagMs, state: 'closed', usable: false, note: sess.reason };
-  if (now - lastMessageAt > TRADINGVIEW.messageStaleMs || lagMs > TRADINGVIEW.maxLagMs) {
-    return { ...base, lagMs, state: 'stale', usable: false, note: 'No fresh TradingView bars. New entries are blocked until they resume.' };
+  const messageAt = tv ? lastMessageAt : lastFreeAt;
+  if (now - messageAt > TRADINGVIEW.messageStaleMs || lagMs > (tv ? TRADINGVIEW.maxLagMs : FREE_FEED.maxLagMs)) {
+    return {
+      ...base, lagMs, state: 'stale', usable: false,
+      note: sess.minutesIntoSession < 5 ? 'The session just opened. Waiting for its first prices.'
+        : 'No fresh prices. New trades are blocked until they resume.',
+    };
   }
   if (lagMs > TRADINGVIEW.liveLagMs) {
     return { ...base, lagMs, state: 'delayed', usable: true, note: `Prices are about ${Math.round(lagMs / MIN)} minutes behind the market.` };
   }
-  return { ...base, lagMs, state: 'live', usable: true, note: 'Real-time bars from TradingView.' };
+  return { ...base, lagMs, state: 'live', usable: true, note: tv ? 'Current bars from your TradingView alert.' : 'Finished 1-minute bars, about a minute behind the market.' };
 }
 
 /** Change since the current session's first bar, in percent (null if none). */
@@ -213,5 +259,9 @@ export function feedSummary({ withPrices = false, now = Date.now() } = {}) {
   });
   const order = ['live', 'delayed', 'mismatch', 'stale', 'closed', 'waiting'];
   const state = order.find((s) => contracts.some((c) => c.state === s));
-  return { state, lastMessageAt: lastMessageAt || null, contracts };
+  const source = activeSource(now);
+  return {
+    state, source, sourceName: SOURCES[source], contracts,
+    lastMessageAt: (source === 'tradingview' ? lastMessageAt : lastFreeAt) || null,
+  };
 }

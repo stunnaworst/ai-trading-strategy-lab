@@ -4,6 +4,7 @@
 //  OHLCV series. Deterministic & explainable (no LLM).
 // =============================================================================
 import { simpleReturns } from '../services/indicators.js';
+import { SOURCES } from '../services/tradingview.js';
 
 export const meta = { id: 'market_data', name: 'Market Data Analysis', emoji: '📈' };
 
@@ -38,7 +39,7 @@ export function run(ctx) {
     `Over ${bars.length} ${ctx.timeframe} bars, ${ctx.symbol} moved ${totalChangePct.toFixed(2)}% ` +
     `and is ${trendWord} than 20 bars ago, with about ${barVolPct.toFixed(3)}% movement per bar. ` +
     `Recent volume is ${(recentVol / avgVol).toFixed(2)}× its average. ` +
-    `Prices: TradingView (${data.feedState}).`;
+    `Prices: ${SOURCES[data.dataSource] || 'price feed'} (${data.feedState}).`;
 
   return {
     ...meta,

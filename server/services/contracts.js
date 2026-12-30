@@ -2,8 +2,8 @@
 //  contracts.js — the four contracts the demo may trade, and tick arithmetic.
 //
 //  pointValue = USD per 1.00 index point, tickSize = smallest price step. These
-//  are published CME constants. TradingView sends its own values with every bar
-//  message and services/tradingview.js compares the two: if they differ, the
+//  are published CME constants. A TradingView alert, if one is
+//  connected, sends its own values and services/tradingview.js compares the two: if they differ, the
 //  contract is blocked instead of being sized with the wrong multiplier.
 // =============================================================================
 import { UNIVERSE } from '../config.js';

@@ -1,15 +1,16 @@
 // =============================================================================
-//  routes/tradingview.js — the price feed's webhook, status and setup.
+//  routes/tradingview.js — price feed status, and the optional TradingView webhook.
 //
 //    POST /api/tradingview/webhook  TradingView posts bars here (key required)
 //    GET  /api/tradingview/status   feed health; prices only for the admin,
-//                                   because the exchange data is licensed to the
-//                                   owner's TradingView account, not the public
+//                                   because exchange prices may not be
+//                                   republished to the public
 //    GET  /api/tradingview/setup    admin only: webhook URL + ready-made script
 // =============================================================================
 import fs from 'node:fs';
 import { Router } from 'express';
 import { ingest, feedSummary } from '../services/tradingview.js';
+import { freeFeedStatus } from '../services/freeFeed.js';
 import { checkWebhookKey, webhookKey, isAdmin, requireAdmin } from '../services/admin.js';
 
 export const tradingviewRouter = Router();
@@ -24,7 +25,7 @@ tradingviewRouter.post('/webhook', (req, res) => {
 });
 
 tradingviewRouter.get('/status', (req, res) => {
-  res.set('Cache-Control', 'no-store').json(feedSummary({ withPrices: isAdmin(req) }));
+  res.set('Cache-Control', 'no-store').json({ ...feedSummary({ withPrices: isAdmin(req) }), free: freeFeedStatus() });
 });
 
 tradingviewRouter.get('/setup', requireAdmin, (req, res) => {

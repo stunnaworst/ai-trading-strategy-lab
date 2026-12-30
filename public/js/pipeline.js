@@ -2,15 +2,15 @@
 //  pipeline.js (frontend) — Renders the 7-stage pipeline and consumes the
 //  Server-Sent Events stream, updating stage status + log lines live.
 // =============================================================================
-import { $, el } from './api.js?v=2';
+import { $, el } from './api.js?v=3';
 
 const STAGES = [
-  { key: 'ingest', name: 'TradingView bars' },
+  { key: 'ingest', name: 'Price bars' },
   { key: 'research', name: 'Research' },
   { key: 'strategy', name: 'Setups' },
   { key: 'risk', name: 'Risk checks' },
   { key: 'voting', name: 'Agent votes' },
-  { key: 'deploy', name: 'Your approval' },
+  { key: 'deploy', name: 'Approval' },
   { key: 'monitor', name: 'Monitoring' },
 ];
 

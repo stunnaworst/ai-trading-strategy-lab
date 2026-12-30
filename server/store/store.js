@@ -39,6 +39,7 @@ function defaultRisk() {
  */
 export const state = {
   lastRun: null,
+  recentRuns: [],                          // newest last; the gate looks runs up here
   deployments: loadDeployments(),          // hydrated from SQLite
   positions: loadPositions(),              // hydrated from SQLite
   risk: loadRiskState() || defaultRisk(),  // hydrated, or defaults on first boot

@@ -3,7 +3,7 @@
 //  7-point checklist behind the size, and why the setup might work. There are no
 //  performance figures here: the demo record is the only track record.
 // =============================================================================
-import { $, el } from './api.js?v=2';
+import { $, el } from './api.js?v=3';
 
 /**
  * @param {Array} strategies
@@ -26,6 +26,7 @@ export function renderStrategies(strategies, onDeploy) {
         el('div', { class: 'strat-signal' }, [
           el('span', { class: `signal ${s.signal === 'long' ? 'is-long' : ''}` }, s.signal === 'long' ? 'Buy signal' : 'No signal'),
           s.setupLabel ? el('span', { class: 'setup-pill' }, s.setupLabel) : null,
+          s.consensus ? el('span', { class: 'setup-pill' }, `${s.consensus.score}% agent vote`) : null,
         ]),
         // NASDAQ/NQ setup this strategy proxies (KB 07).
         s.nqSetup ? el('div', { class: 'strat-setup hint' }, `Based on: ${s.nqSetup}`) : null,

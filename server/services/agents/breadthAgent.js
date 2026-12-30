@@ -13,12 +13,12 @@ export const breadthAgent = defineAgent({
   observe({ snapshot }) {
     const b = snapshot?.breadth;
     if (!b) return null;
-    const live = b.dataSource === 'tradingview';
+    const live = !!b.dataSource && b.dataSource !== 'none';
     return {
       summary: b.label,
       payload: { bias: b.bias, nq: b.nq, es: b.es, confirming: b.confirming },
       dataSource: live ? 'real' : 'na',
-      label: live ? 'NQ and ES from TradingView. Not a breadth reading.' : 'No current TradingView prices.',
+      label: live ? 'NQ and ES from the price feed. Not a breadth reading.' : 'No current prices.',
     };
   },
 

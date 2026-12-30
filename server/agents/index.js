@@ -38,12 +38,11 @@ export function runAgent(id, ctx) {
 }
 
 // ---------------------------------------------------------------------------
-//  Voting & consensus — each agent casts a vote on the TOP-RANKED strategy.
+//  Voting & consensus — each agent casts a vote on ONE strategy (the top-ranked by default).
 //  Votes are derived deterministically from the agents' own outputs so the
 //  "HOW THE AI DECIDED" chain is fully explainable.
 // ---------------------------------------------------------------------------
-export function buildVotes(ctx) {
-  const top = ctx.ranking?.[0];
+export function buildVotes(ctx, top = ctx.ranking?.[0]) {
   const votes = [];
 
   const add = (id, name, vote, confidence, reasoning) =>
@@ -61,7 +60,7 @@ export function buildVotes(ctx) {
   const fit = ctx.candidates?.find((c) => c.id === top?.id)?.regimeFit || 'low';
   add('strategy_gen', 'Strategy Gen', fit === 'high' ? 'approve' : fit === 'medium' ? 'hold' : 'reject',
     fit === 'high' ? 0.75 : fit === 'medium' ? 0.5 : 0.4,
-    `Top strategy's regime fit is "${fit}".`);
+    `This strategy's regime fit is "${fit}".`);
 
   // 4. Indicators — MACD / RSI alignment.
   const ind = ctx.indicators?.latest;
@@ -88,7 +87,7 @@ export function buildVotes(ctx) {
   // 8. Execution — risk engine armed.
   const execOut = ctx.agentResults?.execution?.outputs;
   add('execution', 'Execution', execOut?.riskReady ? 'approve' : 'reject', execOut?.riskReady ? 0.6 : 0.9,
-    execOut?.riskReady ? 'Risk engine armed; plan ready (awaits approval).' : 'Risk engine blocked.');
+    execOut?.riskReady ? 'Risk engine armed; plan ready.' : 'Risk engine blocked.');
 
   // 9. Confluence — the KB 7-point checklist is the backbone of "most
   //     confident". Size tier maps directly to a vote: FULL→approve,
@@ -124,15 +123,18 @@ export function buildStrategyCards(ctx) {
   return (ctx.candidates || [])
     .map((c) => {
       const r = rankMap[c.id] || {};
+      const { votes, consensus } = buildVotes(ctx, r); // the vote on this setup
       return {
         id: c.id, name: c.name, family: c.family, params: c.params,
         description: c.description, why: c.why, inspiredBy: c.inspiredBy,
         rank: r.rank, composite: r.composite,
         rankComponents: r.components,       // each part of the score, so it can be checked
+        signalSince: c.signalSince,
         signal: c.signal,                   // 'long' | 'flat' on the newest finished bar
         regimeFit: c.regimeFit,
         setupLabel: c.setupLabel, nqSetup: c.nqSetup,
         bestRegime: c.bestRegime, worstRegime: c.worstRegime,
+        votes, consensus,
         confluence: c.confluence || null,   // 7-point checklist: score, size tier, checks
       };
     })

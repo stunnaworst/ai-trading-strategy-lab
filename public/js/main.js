@@ -3,36 +3,43 @@
 //  an analysis (with live progress), and renders every dashboard panel from the
 //  result. Pure vanilla ES modules, no build step.
 // =============================================================================
-import { api, $, el, toast } from './api.js?v=2';
-import { loadAdmin, wireAdmin, isAdmin } from './admin.js?v=1';
-import { startMarketPanel, refreshFeed } from './market.js?v=1';
-import { renderPipelineSkeleton, streamPipeline } from './pipeline.js?v=2';
-import { renderAgents, renderVotes, renderHowDecided } from './agents.js?v=2';
-import { renderStrategies } from './strategies.js?v=2';
-import { renderPriceChart } from './charts.js?v=2';
-import { renderResearchMap } from './researchMap.js?v=2';
-import { refreshPositions, wireRiskButtons, wireGate, openGate } from './trading.js?v=2';
-import { refreshAudit, wireAudit } from './audit.js?v=2';
-import { renderModes } from './modes.js?v=2';
-import { startClock } from './clock.js?v=2';
-import { startWatchPanel } from './watch.js?v=5';
-import { startAgentEcosystemPanel } from './agentEcosystem.js?v=3';
-import { renderAccounts } from './accounts.js?v=6';
-import { renderDailyJournal, wireJournal } from './journal.js?v=2';
+import { api, $, el, toast } from './api.js?v=3';
+import { loadAdmin, wireAdmin, isAdmin } from './admin.js?v=2';
+import { startMarketPanel, refreshFeed, pickChart, showTrades } from './market.js?v=2';
+import { renderPipelineSkeleton, streamPipeline } from './pipeline.js?v=3';
+import { renderAgents, renderVotes, renderHowDecided } from './agents.js?v=3';
+import { renderStrategies } from './strategies.js?v=3';
+import { startAgentPanel } from './agent.js?v=1';
+import { startSizingPanel, refreshSizing } from './sizing.js?v=1';
+import { renderResearchMap } from './researchMap.js?v=3';
+import { refreshPositions, wireRiskButtons, wireGate, openGate } from './trading.js?v=3';
+import { refreshAudit, wireAudit } from './audit.js?v=3';
+import { renderModes } from './modes.js?v=3';
+import { startClock } from './clock.js?v=3';
+import { startWatchPanel } from './watch.js?v=6';
+import { startAgentEcosystemPanel } from './agentEcosystem.js?v=4';
+import { renderAccounts } from './accounts.js?v=7';
+import { renderDailyJournal, wireJournal } from './journal.js?v=3';
 // ?v= is bumped on every import whose file changed, so browsers fetch the new one.
 
 // ---- Render a completed run ------------------------------------------------
 function renderResult(result) {
-  document.body.classList.add('has-run'); // reveals the result panels (must precede chart sizing)
+  document.body.classList.add('has-run'); // reveals the result panels
   $('#run-label').textContent = `${result.symbol}, ${result.timeframe}, finished ${new Date(result.finishedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} ET`;
-  renderPriceChart(result);
-  renderStrategies(result.strategies, openGate);
+  renderStrategies(result.strategies, (id) => openGate(id, result.runId));
   renderAgents(result.agents);
   renderVotes(result.votes, result.consensus);
   renderHowDecided(result);
   renderResearchMap(result.researchMap);
-  refreshPositions();
+  refreshTrading();
+}
+
+/** Positions, chart lines, sizes and the audit trail all follow the book. */
+async function refreshTrading() {
+  const data = await refreshPositions();
+  if (data) showTrades(data);
   refreshAudit();
+  refreshSizing();
 }
 
 // ---- Run the analysis (admin) ----------------------------------------------
@@ -116,7 +123,6 @@ async function init() {
   wireJournal();
   wireSectionNav();
 
-  const refreshTrading = () => { refreshPositions(); refreshAudit(); };
   wireRiskButtons(() => { refreshTrading(); renderAccounts(); });
   wireGate(refreshTrading);
   $('#run-btn').addEventListener('click', runAnalysis);
@@ -131,7 +137,7 @@ async function init() {
       renderResult(last);
     } catch { /* no earlier run */ }
   };
-  wireAdmin(() => { refreshFeed(); refreshTrading(); renderAccounts(); showLastRun(); });
+  wireAdmin(() => { refreshFeed(); pickChart(); refreshTrading(); renderAccounts(); showLastRun(); });
 
   try {
     const u = await api.universe();
@@ -142,6 +148,8 @@ async function init() {
   } catch { toast('Could not load the contract list.', 'bad'); }
 
   startMarketPanel();
+  startAgentPanel(() => { refreshTrading(); showLastRun(); });
+  startSizingPanel();
   startClock();
   startWatchPanel();
   startAgentEcosystemPanel();
@@ -149,7 +157,7 @@ async function init() {
   renderAccounts(refreshTrading);
   renderDailyJournal();
   showLastRun();
-  setInterval(refreshPositions, 5_000);
+  setInterval(async () => { const data = await refreshPositions(); if (data) showTrades(data); }, 5_000);
 }
 
 init();

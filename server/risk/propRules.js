@@ -17,7 +17,7 @@
 //   • 60 seconds between entries.
 //  Reported only: consistency and the 10-second rule.
 //
-//  Limits are checked on every 1-minute bar TradingView sends, not on every tick.
+//  Limits are checked on every 1-minute bar received, not on every tick.
 // =============================================================================
 import { config } from '../config.js';
 import { state, persistRisk } from '../store/store.js';
@@ -89,18 +89,22 @@ export function contractRoom(symbol, extra = []) {
 }
 
 /**
- * Dollars one new trade may risk: a third of the daily limit, never more than
- * what is left today or before the drawdown floor, after setting aside what open
- * positions could still lose.
+ * Dollars one new trade may risk. It is the smallest of:
+ *   - 33% of the daily limit, so the two-loss stop is reached before that limit;
+ *   - 25% of the room above the drawdown floor, so sizes shrink near the floor;
+ *   - what is left today, after setting aside what open positions could lose.
  */
 export function riskBudget() {
   const cfg = ruleConfig();
   const reserved = openStopRisk();
   const dailyLeft = Math.max(0, cfg.dailyLossLimit + dayPnl());
   const drawdownLeft = Math.max(0, netLiq() - (highWaterMark() - cfg.maxDrawdown));
-  const perTrade = cfg.dailyLossLimit * config.risk.propRiskFraction;
+  const byDaily = cfg.dailyLossLimit * config.risk.propRiskFraction;
+  const byDrawdown = drawdownLeft * config.risk.drawdownRiskFraction;
+  const perTrade = Math.min(byDaily, byDrawdown);
   const allowed = Math.max(0, Math.min(perTrade, dailyLeft - reserved, drawdownLeft - reserved));
   return {
+    byDaily: +byDaily.toFixed(2), byDrawdown: +byDrawdown.toFixed(2),
     perTrade: +perTrade.toFixed(2), dailyLeft: +dailyLeft.toFixed(2),
     drawdownLeft: +drawdownLeft.toFixed(2), reserved: +reserved.toFixed(2),
     allowedRisk: +allowed.toFixed(2),

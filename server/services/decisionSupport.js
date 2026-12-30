@@ -9,7 +9,7 @@
 //  net NQ view, and ends with an explicit `tradeAllowed: 'YES'|'NO'` field plus a
 //  "not enough reliable information" state.
 //
-//  HONESTY: prices come from one source, the owner's TradingView feed (NQ, MNQ,
+//  HONESTY: prices come from one source, the futures price feed (NQ, MNQ,
 //  ES, MES). Cross-asset and mega-cap readings have no feed and are reported as
 //  unavailable. One source cannot be cross-checked, so confidence stays low.
 // =============================================================================
@@ -17,7 +17,7 @@ import { newsGuardStatusLine } from './newsGuard.js';
 
 const DISCLAIMER =
   'Decision support only, not financial advice. Index prices come from one source '
-  + '(TradingView). Cross-asset and mega-cap readings are unavailable.';
+  + '(the futures price feed). Cross-asset and mega-cap readings are unavailable.';
 
 /**
  * Build the Step-6 structured decision-support object.
@@ -31,10 +31,10 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
   // --- Sources used, each labelled with its real provenance + credibility ----
   const sources = [
     {
-      name: 'TradingView feed (NQ, MNQ, ES, MES)',
+      name: 'Futures price feed (NQ, MNQ, ES, MES)',
       role: 'Index futures prices',
-      credibility: internals.dataSource === 'tradingview' ? 'REAL' : 'NOT CONNECTED',
-      note: internals.dataSource === 'tradingview' ? internals.breadthLabel : 'No current TradingView prices.',
+      credibility: (internals.dataSource && internals.dataSource !== 'none') ? 'REAL' : 'NOT CONNECTED',
+      note: (internals.dataSource && internals.dataSource !== 'none') ? internals.breadthLabel : 'No current prices.',
     },
     {
       name: newsGuard?.calendarIsReal ? 'Forex Factory calendar' : 'Built-in recurring calendar',
@@ -46,7 +46,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
 
   // --- FACTS (real numbers where we actually have them) ----------------------
   const facts = [];
-  if (internals.dataSource === 'tradingview') facts.push(`${internals.breadthLabel} [TradingView]`);
+  if ((internals.dataSource && internals.dataSource !== 'none')) facts.push(`${internals.breadthLabel} [price feed]`);
   for (const c of macro.crossAsset || []) {
     if (c.source === 'REAL' && c.changePct != null) {
       facts.push(`${c.label}: ${c.changePct >= 0 ? '+' : ''}${c.changePct}% [REAL]`);
@@ -101,7 +101,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
   if (!drivers.length) drivers.push('No dominant NQ driver identified from available data.');
 
   // --- CONFIDENCE (kept low; lowered further when data is thin/conflicting) --
-  const anyRealData = !!macro.anyRealData || internals.dataSource === 'tradingview';
+  const anyRealData = !!macro.anyRealData || (internals.dataSource && internals.dataSource !== 'none');
   let confidence = anyRealData ? 0.4 : 0.15;      // single-source ceiling is modest
   if (disagreements.length && !disagreements[0].startsWith('No disagreement')) confidence -= 0.1;
   confidence = Math.max(0.05, Math.min(0.5, +confidence.toFixed(2)));
@@ -119,7 +119,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
     ? `Blocked by the news guard: ${newsGuard.reason}`
     : notEnoughInfo
       ? 'Not enough reliable information: no current market prices.'
-      : 'News guard clear and TradingView prices are current. One source only: low confidence, not a signal.';
+      : 'News guard clear and prices are current. One source only: low confidence, not a signal.';
 
   return {
     basis: 'STEP-6 DECISION SUPPORT',

@@ -133,8 +133,16 @@ export function easternIsoDate(date = new Date()) {
 // =============================================================================
 const SESSION_START = M(18, 0);
 
-// Days the index futures close early (NON-exhaustive; check cmegroup.com).
-const EARLY_CLOSE = new Set(['2026-11-27', '2026-12-24', '2027-11-26']);
+// CME equity-index futures: days with no session, and days that halt at 1:00 PM ET
+// and reopen at 6:00 PM ET (most US holidays, plus the short days around
+// Thanksgiving and Christmas). From the CME holiday calendar; check cmegroup.com.
+const FUTURES_CLOSED = new Set([
+  '2026-01-01', '2026-04-03', '2026-12-25', '2027-01-01', '2027-03-26', '2027-12-24',
+]);
+const EARLY_CLOSE = new Set([
+  '2026-01-19', '2026-02-16', '2026-05-25', '2026-06-19', '2026-07-03', '2026-09-07', '2026-11-26', '2026-11-27', '2026-12-24',
+  '2027-01-18', '2027-02-15', '2027-05-31', '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-11-26',
+]);
 const EARLY_FLATTEN = '12:59';
 
 /** The trading day (YYYY-MM-DD) a moment belongs to; the day starts 6 PM ET. */
@@ -164,7 +172,7 @@ export function futuresSession(date = new Date(), flattenBy = '16:45') {
   const evening = mins >= SESSION_START;
   const weekend = et.weekday === 6 || (et.weekday === 0 && !evening) || (et.weekday === 5 && evening);
   if (weekend) reason = 'Futures are closed for the weekend. They reopen Sunday 6:00 PM ET.';
-  else if (HOLIDAYS_2026_2027.has(tradingDay)) reason = 'US market holiday: the demo does not trade.';
+  else if (FUTURES_CLOSED.has(tradingDay)) reason = 'Exchange holiday: futures are closed today.';
   else if (!evening && mins >= deadline) reason = `Past the ${flattenAt} ET flatten time. The next session opens at 6:00 PM ET.`;
 
   return {
@@ -173,6 +181,7 @@ export function futuresSession(date = new Date(), flattenBy = '16:45') {
     tradingDay,
     flattenAt,
     earlyClose: early,
+    minutesIntoSession: (mins - SESSION_START + 1440) % 1440, // 0 = 6:00 PM ET
     minutesToFlatten: reason ? 0 : (evening ? 1440 - mins + deadline : deadline - mins),
   };
 }

@@ -2,9 +2,10 @@
 //  trading.js (frontend) — account strip, demo positions, kill switch and the
 //  approval gate. Every number comes from the server; nothing is worked out here.
 // =============================================================================
-import { api, $, el, fmtMoney, fmtPnl, fmtPrice, toast } from './api.js?v=2';
+import { api, $, el, fmtMoney, fmtPnl, fmtPrice, toast } from './api.js?v=3';
 
 let gateStrategy = null;
+let gateRun = null;
 
 // ---- Account strip + positions -----------------------------------------------
 export async function refreshPositions() {
@@ -12,7 +13,8 @@ export async function refreshPositions() {
     const data = await api.positions();
     renderStrip(data);
     renderPositions(data);
-  } catch { /* transient: keep the last paint */ }
+    return data;
+  } catch { return null; /* transient: keep the last paint */ }
 }
 
 const pnlClass = (v) => (v > 0 ? 'm-good' : v < 0 ? 'm-bad' : '');
@@ -99,11 +101,11 @@ export function wireGate(onDone) {
     if (!gateStrategy) return;
     $('#gate-approve').disabled = true; // one click, one order
     try {
-      await api.approve(gateStrategy);
+      await api.approve(gateStrategy, gateRun);
       toast('Approved. The demo order fills on the next 1-minute bar.', 'good');
       close();
       onDone();
-    } catch (e) { toast(`Blocked: ${e.message}`, 'bad'); openGate(gateStrategy); }
+    } catch (e) { toast(`Blocked: ${e.message}`, 'bad'); openGate(gateStrategy, gateRun); }
   });
 }
 
@@ -114,30 +116,30 @@ const points = (n) => `${fmtPrice(n)} pts`;
 /** The sizing sum, line by line, so it can be checked by hand. */
 function sizingRows({ sizing: z, specCheck, summary }) {
   if (!z) return [el('p', { class: 'hint' }, 'No size was worked out, because this setup is not tradable right now.')];
-  const spec = specCheck
-    ? specCheck.ok ? `$${specCheck.pointValue} per point, tick ${specCheck.tickSize}. Matches the lab.` : `$${specCheck.pointValue} per point. Does NOT match the lab.`
-    : 'Not received yet';
+  const spec = !specCheck ? '' : specCheck.ok ? `$${specCheck.pointValue} per point, tick ${specCheck.tickSize}. Matches the lab.` : `$${specCheck.pointValue} per point. Does NOT match the lab.`;
   return [
     row('Entry (last price)', fmtPrice(z.entry)),
     row('Stop', `${fmtPrice(z.stop)} (${points(z.stopDistance)} away)`),
     row('Target', `${fmtPrice(z.takeProfit)} (${points(z.targetDistance)} away)`),
-    row('Risk per contract', `(${fmtPrice(z.stopDistance)} + ${z.slippage} slippage) × $${z.pointValue} = ${fmtMoney(z.riskPerContract, 2)}`),
+    row('Risk per contract', `(${fmtPrice(z.stopDistance)} + ${z.slippage} slippage) × $${z.pointValue} + ${fmtMoney(z.fee, 2)} fees = ${fmtMoney(z.riskPerContract, 2)}`),
     row('Budget for this trade', `${fmtMoney(z.riskBudget)}${z.tier === 'half' ? ' (half size, weaker setup)' : ''}`),
     row('Size', `${z.qty} ${summary.symbol}${z.cappedBy === 'contract limit' ? ' (held back by the contract limit)' : ''}`, 'gate-total'),
     row('Most it should lose at the stop', fmtMoney(z.riskAmount, 2), 'gate-total'),
-    row('TradingView says', spec, specCheck && !specCheck.ok ? 'gate-bad' : ''),
-  ];
+    row('Profit at the target, after fees', fmtMoney(z.rewardAmount, 2)),
+    specCheck ? row('TradingView says', spec, specCheck.ok ? '' : 'gate-bad') : null,
+  ].filter(Boolean);
 }
 
 /** Open the gate: sizing, blocks and votes, fetched fresh each time. */
-export async function openGate(strategyId) {
+export async function openGate(strategyId, runId) {
   const modal = $('#gate-modal'), body = $('#gate-body'), approve = $('#gate-approve');
   body.innerHTML = '<p class="hint">Checking the trade...</p>';
   approve.disabled = true;
   modal.hidden = false;
   gateStrategy = strategyId;
+  gateRun = runId;
   try {
-    const g = await api.gate(strategyId);
+    const g = await api.gate(strategyId, runId);
     if (gateStrategy !== strategyId) return; // closed or switched while loading
     const s = g.summary;
     const verdict = g.blocks.length

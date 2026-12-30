@@ -71,8 +71,20 @@ const MARKET_NEWS = [
       + 'fail-safe null). Feeds the news guard. Aggregator, not an exchange feed.',
   },
   {
+    id: 'cnbc_futures_bars',
+    name: 'CNBC public futures charts (NQ, ES)',
+    category: 'market_news',
+    url: 'https://www.cnbc.com/quotes/@ND.1',
+    auth: 'keyless',
+    credibilityTier: 'established',
+    cadenceHint: 'Once a minute while futures are open',
+    coverage: '1-minute front-month NQ and ES bars; also used for MNQ and MES',
+    honestyLabel: HONESTY.REAL,
+    notes: 'The price source for the demo. Unofficial: it can stop, and then entries stop. See services/freeFeed.js.',
+  },
+  {
     id: 'tradingview_feed',
-    name: 'TradingView alert webhook (NQ, MNQ, ES, MES)',
+    name: 'TradingView alert webhook (optional, paid plan)',
     category: 'market_news',
     url: 'https://www.tradingview.com/',
     auth: 'keyed',
@@ -80,7 +92,7 @@ const MARKET_NEWS = [
     cadenceHint: 'One message a minute while the owner\'s alert is running',
     coverage: '1-minute bars, point values and tick sizes',
     honestyLabel: HONESTY.REAL,
-    notes: 'The only price source. See services/tradingview.js.',
+    notes: 'Not needed. Its terms do not allow automated decisions, so the agent does not approve trades on it.',
   },
   {
     id: 'yahoo_finance_news',
@@ -95,7 +107,7 @@ const MARKET_NEWS = [
     notes:
       'REMOVED per explicit user directive ("stop using yahoo completely"). All Yahoo '
       + 'price, quote and news fetches were deleted. Index futures prices now '
-      + 'come from the TradingView feed; macro cross-asset and mega-cap prices are UNAVAILABLE.',
+      + 'come from the free futures feed; macro cross-asset and mega-cap prices are UNAVAILABLE.',
   },
   {
     id: 'gdelt_doc',

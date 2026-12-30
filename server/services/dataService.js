@@ -1,13 +1,13 @@
 // =============================================================================
-//  dataService.js — bars for analysis. ONE source: TradingView.
+//  dataService.js — bars for analysis, from the price book.
 //
-//  Returns finished 1m / 5m / 15m bars built from the 1-minute bars TradingView
-//  sent. If there are none, the answer is an empty list with dataSource 'none'.
+//  Returns finished 1m / 5m / 15m bars built from the 1-minute bars in
+//  tradingview.js. If there are none, the answer is an empty list with dataSource 'none'.
 //  There is no synthetic fallback.
 // =============================================================================
 import { TRADINGVIEW } from '../config.js';
 import { contractSpec } from './contracts.js';
-import { minuteBars, aggregate, feedStatus } from './tradingview.js';
+import { minuteBars, aggregate, feedStatus, activeSource } from './tradingview.js';
 
 /**
  * @param {string} symbol  NQ | MNQ | ES | MES
@@ -23,9 +23,9 @@ export async function getOHLCV(symbol, timeframe = TRADINGVIEW.defaultTimeframe)
     label: spec?.label || symbol,
     kind: 'future',
     timeframe,
-    dataSource: bars.length ? 'tradingview' : 'none',
+    dataSource: bars.length ? activeSource() : 'none',
     feedState: feed?.state || 'none',
-    note: feed?.note || 'No TradingView feed for this symbol.',
+    note: feed?.note || 'No price feed for this symbol.',
     fetchedAt: new Date().toISOString(),
     bars,
   };
@@ -40,7 +40,7 @@ export async function readiness(symbol, timeframe) {
   return {
     ok: false, have, need,
     error: feedState === 'waiting'
-      ? 'Waiting for TradingView. Connect the alert first, then run the analysis.'
-      : `Collecting TradingView history: ${have} of ${need} ${timeframe} bars so far. ${note}`,
+      ? 'Waiting for the first prices.'
+      : `Collecting price history: ${have} of ${need} ${timeframe} bars so far. ${note}`,
   };
 }

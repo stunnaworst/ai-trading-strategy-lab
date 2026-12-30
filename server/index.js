@@ -2,7 +2,8 @@
 //  index.js — Express application entry point.
 //
 //  Demo only: serves the page from /public and the JSON API from /api. Prices
-//  come from the owner's TradingView alert (POST /api/tradingview/webhook).
+//  come from a free futures feed (services/freeFeed.js), and the agent approves
+//  demo trades on them (services/autopilot.js).
 //  Every other write needs the admin sign-in. Binds 127.0.0.1 (nginx in front).
 // =============================================================================
 import express from 'express';
@@ -14,8 +15,10 @@ import { startWatchLoop } from './services/watchLoop.js';
 import { startIngestionEngine } from './services/ingestionEngine.js';
 import { ensureDemoAccount } from './services/accounts.js';
 import { guardWrites } from './services/admin.js';
-import { onBars } from './services/tradingview.js';
-import { handleBars, housekeeping } from './services/demoTrading.js';
+import { onBars, onContractChange } from './services/tradingview.js';
+import { startFreeFeed } from './services/freeFeed.js';
+import { onNewBars } from './services/autopilot.js';
+import { handleBars, handleContractChange, housekeeping } from './services/demoTrading.js';
 import { resetPractice } from './risk/propRules.js';
 import { allEdges } from './services/relationshipGraph.js';
 import { seedRelationshipEdges, getMeta, setMeta } from './store/db.js';
@@ -56,11 +59,15 @@ app.use((err, _req, res, _next) => {
 
 // Get the demo account ready before any bar can arrive.
 ensureDemoAccount();
-if (getMeta('practiceVersion') !== '2') { // once: start clean on TradingView prices
+if (getMeta('practiceVersion') !== '2') { // once: start clean on real prices
   resetPractice(config.risk.accountEquity, { actor: 'system', force: true });
   setMeta('practiceVersion', '2');
 }
-onBars(handleBars);
+onContractChange(handleContractChange);
+onBars(handleBars);  // stops, targets, fills and limits first ...
+onBars(() => { onNewBars(); }); // ... then the agent looks for a trade
+// Catch up on bars missed while this computer slept before any timed rule runs.
+await startFreeFeed();
 setInterval(() => {
   try { housekeeping(); } catch (e) { console.error('Housekeeping failed:', e.message); }
 }, 20_000);

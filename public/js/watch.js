@@ -4,20 +4,20 @@
 //  Polls GET /api/market/watch (the background watch-loop snapshot) and paints:
 //   - the session + adaptive cadence,
 //   - the overall market bias (breadth + macro),
-//   - NQ against ES from the TradingView feed (two indexes, not true breadth),
+//   - NQ against ES from the price feed (two indexes, not true breadth),
 //   - the news guard: whether new demo trades are allowed right now,
 //   - the macro read, with REAL / NO FEED on every figure,
 //   - the most recent changes the loop wrote to the audit trail.
 // =============================================================================
-import { api, $, el, fmtPct } from './api.js?v=2';
+import { api, $, el, fmtPct } from './api.js?v=3';
 
 // Small helper: a REAL / ILLUSTRATIVE source pill for a data point.
 function sourcePill(source) {
   const s = String(source || '').toLowerCase();
   if (s === 'unavailable' || s === 'none') return el('span', { class: 'tag tag-none' }, 'NO FEED');
   const real = s === 'real' || s === 'real-proxy';
-  return el('span', { class: `tag ${real || s === 'tradingview' ? 'tag-real' : 'tag-synthetic'}` },
-    real || s === 'tradingview' ? 'REAL' : 'ILLUSTRATIVE');
+  return el('span', { class: `tag ${real || s === 'tradingview' || s === 'cnbc' ? 'tag-real' : 'tag-synthetic'}` },
+    real || s === 'tradingview' || s === 'cnbc' ? 'REAL' : 'ILLUSTRATIVE');
 }
 
 // Bias → colour class.
@@ -67,7 +67,7 @@ function render(w) {
       metric(cap(b.es), 'ES', DIR[b.es]),
       metric(b.dataSource === 'none' ? '—' : b.confirming ? 'Yes' : 'No', 'Agree'),
     ]),
-    el('p', { class: 'hint' }, b.dataSource === 'none' ? 'Waiting for the TradingView feed.' : `Since 6 PM ET. ${b.note || ''}`),
+    el('p', { class: 'hint' }, b.dataSource === 'none' ? 'Waiting for prices.' : `Since 6 PM ET. ${b.note || ''}`),
   ]));
 
   // ---- Macro read ----------------------------------------------------------

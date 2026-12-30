@@ -1,15 +1,15 @@
 // =============================================================================
 //  modes.js (frontend) — what demo, challenge and live each mean here.
 // =============================================================================
-import { $, el } from './api.js?v=2';
+import { $, el } from './api.js?v=3';
 
 const MODES = [
   {
     title: 'Demo', tag: ['tag-real', 'ON'],
     points: [
-      'TradingView prices. Every trade needs approval. No real orders.',
+      'Real futures prices. The agent approves trades, or you do. No real orders.',
       'NQ, MNQ, ES and MES count as one market. You cannot be long one and short another.',
-      'Setups only buy for now. Commissions are not taken off the results.',
+      'Setups only buy for now. Results are after typical commissions and exchange fees.',
       'Stops and limits are checked once per 1-minute bar, so a fast move can fill worse than the stop.',
     ],
   },

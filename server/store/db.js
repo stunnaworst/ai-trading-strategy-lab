@@ -61,7 +61,7 @@ db.exec(`
     strategy_id   TEXT NOT NULL,
     strategy_name TEXT,
     symbol        TEXT,
-    data_source   TEXT,                     -- tradingview (older rows: synthetic)
+    data_source   TEXT,                     -- cnbc | tradingview (older rows: synthetic)
     approved_by   TEXT,
     approved_at   TEXT,                     -- ISO timestamp
     status        TEXT                      -- live-demo / blocked / closed
@@ -289,7 +289,7 @@ db.exec(`
     PRIMARY KEY (symbol, timeframe, t)
   );
 
-  -- tv_bars: 1-minute futures bars received from the owner's TradingView alert.
+  -- tv_bars: 1-minute futures bars from the free feed or a TradingView alert.
   -- The only price source for the demo. t = bar OPEN time (epoch ms, UTC).
   CREATE TABLE IF NOT EXISTS tv_bars (
     symbol      TEXT NOT NULL,
@@ -1091,7 +1091,7 @@ function safeParse(s) {
 }
 
 // ---------------------------------------------------------------------------
-//  TRADINGVIEW BARS
+//  PRICE BARS (table name kept from when TradingView was the only source)
 // ---------------------------------------------------------------------------
 const stmtTvUpsert = db.prepare(`
   INSERT INTO tv_bars (symbol, t, open, high, low, close, volume, received_at)
@@ -1103,6 +1103,7 @@ const stmtTvUpsert = db.prepare(`
      OR close <> excluded.close`);
 const stmtTvSelect = db.prepare(
   'SELECT t, open, high, low, close, volume FROM tv_bars WHERE symbol = ? ORDER BY t DESC LIMIT ?');
+const stmtTvDelete = db.prepare('DELETE FROM tv_bars WHERE symbol = ?');
 const stmtTvPrune = db.prepare('DELETE FROM tv_bars WHERE t < ?');
 
 /**
@@ -1126,4 +1127,6 @@ export function upsertTvBars(bySymbol, receivedAt) {
 export function loadTvBars(symbol, limit = 1600) {
   return stmtTvSelect.all(symbol, limit).reverse().map((r) => ({ ...r }));
 }
+/** Forget one symbol's bars (used when the contract month changes). */
+export function deleteTvBars(symbol) { return stmtTvDelete.run(symbol).changes; }
 export function pruneTvBars(beforeMs) { return stmtTvPrune.run(beforeMs).changes; }

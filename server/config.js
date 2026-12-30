@@ -29,6 +29,9 @@ export const config = {
     // left of the daily limit and of the drawdown room. 0.33 is about three full
     // stop-outs per day at most (the two-loss stop below ends the day sooner).
     propRiskFraction: 0.33,
+    // ... and never more than this share of the room left above the drawdown floor,
+    // so sizes shrink as the account gets closer to failing.
+    drawdownRiskFraction: 0.25,
     // Accounts whose firm has no daily limit still get one from the lab.
     labDailyLossPct: 0.025,       // 2.5% of account size
     atrStopMultiple: 2.0,         // stop distance = 2 x ATR
@@ -64,17 +67,19 @@ export const config = {
 // analysed or traded on the demo (owner's choice: NQ, MNQ, ES, MES). The others
 // stay as context for the relationship graph.
 //
-// PRICES come from TradingView only (services/tradingview.js): 1-minute bars sent
-// by the owner's own TradingView alert. With no TradingView data there are no
-// prices, and nothing is invented to fill the gap.
+// PRICES are real 1-minute NQ and ES futures bars from a free public feed
+// (services/freeFeed.js). MNQ uses the NQ bars and MES the ES bars: same index,
+// same tick. With no feed there are no prices, and nothing is invented.
 //
+// fee = USD per contract for the whole trade (in and out), commissions and
+// exchange fees together, as listed at help.tradeify.co (checked 30 Dec 2026).
 // pointValue (USD per 1.00 index point) and tickSize are CME contract constants,
 // cross-checked against the values TradingView sends before any order is sized.
 export const UNIVERSE = [
-  { symbol: 'NQ',  label: 'E-mini Nasdaq-100 (CME)',        kind: 'future', micro: false, pointValue: 20,   tickSize: 0.25, tradeable: true },
-  { symbol: 'MNQ', label: 'Micro E-mini Nasdaq-100 (CME)',  kind: 'future', micro: true,  pointValue: 2,    tickSize: 0.25, tradeable: true },
-  { symbol: 'ES',  label: 'E-mini S&P 500 (CME)',           kind: 'future', micro: false, pointValue: 50,   tickSize: 0.25, tradeable: true },
-  { symbol: 'MES', label: 'Micro E-mini S&P 500 (CME)',     kind: 'future', micro: true,  pointValue: 5,    tickSize: 0.25, tradeable: true },
+  { symbol: 'NQ',  label: 'E-mini Nasdaq-100 (CME)',        kind: 'future', micro: false, pointValue: 20,   tickSize: 0.25, fee: 5.76, tradeable: true },
+  { symbol: 'MNQ', label: 'Micro E-mini Nasdaq-100 (CME)',  kind: 'future', micro: true,  pointValue: 2,    tickSize: 0.25, fee: 1.82, tradeable: true },
+  { symbol: 'ES',  label: 'E-mini S&P 500 (CME)',           kind: 'future', micro: false, pointValue: 50,   tickSize: 0.25, fee: 5.76, tradeable: true },
+  { symbol: 'MES', label: 'Micro E-mini S&P 500 (CME)',     kind: 'future', micro: true,  pointValue: 5,    tickSize: 0.25, fee: 1.82, tradeable: true },
   { symbol: 'YM',  label: 'E-mini Dow (CME)',               kind: 'future', micro: false, pointValue: 5,    tickSize: 1.0,  tradeable: false },
   { symbol: 'MYM', label: 'Micro E-mini Dow (CME)',         kind: 'future', micro: true,  pointValue: 0.5,  tickSize: 1.0,  tradeable: false },
   { symbol: 'RTY', label: 'E-mini Russell 2000 (CME)',      kind: 'future', micro: false, pointValue: 50,   tickSize: 0.1,  tradeable: false },
@@ -90,6 +95,31 @@ export const TRADINGVIEW = {
   liveLagMs: 90_000,       // newest bar older than this = labelled DELAYED (still usable)
   maxLagMs: 20 * 60_000,   // newest bar older than this = stale
   retentionMs: 30 * 24 * 60 * 60_000,
+};
+
+// FREE FEED — the price source that needs no account and no paid plan: the
+// public 1-minute futures bars behind CNBC's own charts. It is unofficial, so it
+// can change or stop; when it does, entries stop too.
+export const FREE_FEED = {
+  enabled: process.env.FREE_FEED_ENABLED !== '0',
+  roots: [
+    { root: 'NQ', code: '@ND.1', symbols: ['NQ', 'MNQ'] },
+    { root: 'ES', code: '@SP.1', symbols: ['ES', 'MES'] },
+  ],
+  pollSecond: 15,                 // once a minute, 15 seconds after the minute ends
+  timeoutMs: 10_000,
+  backfillMs: 5 * 24 * 3600_000,  // history asked for on a first start
+  maxLagMs: 5 * 60_000,           // newest bar older than this = stale
+};
+
+// AGENT — who approves demo trades and what a setup must show first.
+export const AGENT = {
+  symbols: ['MNQ', 'MES'],        // checked in this order; the micros keep sizes precise
+  timeframe: '5m',
+  minConsensus: 66,               // agent vote needed, in percent
+  minChecks: 3,                   // of the 7-point checklist
+  noEntryBeforeFlattenMin: 15,    // no new trades this close to the daily close
+  pauseAfterLossMs: 30 * 60_000,
 };
 
 // Program-wide PRIMARY FOCUS instrument — the one we actually TRADE and keep at the

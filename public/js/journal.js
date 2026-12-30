@@ -3,7 +3,7 @@
 //  Read-only view of /api/journal/today. All content comes from the server's
 //  real audit log + demo trade book (nothing is invented client-side).
 // =============================================================================
-import { api, $, fmtMoney, fmtPnl, toast } from './api.js?v=2';
+import { api, $, fmtMoney, fmtPnl, toast } from './api.js?v=3';
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

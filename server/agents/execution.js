@@ -1,7 +1,7 @@
 // =============================================================================
 //  Agent — Trade Execution & Monitoring (DEMO)
 //  Only PREPARES a plan for the top-ranked strategy. An order is created after
-//  the admin approves it, when every check runs again (services/demoTrading.js).
+//  the agent or the admin approves it, when every check runs again (services/demoTrading.js).
 // =============================================================================
 import { canTrade, sizePosition } from '../risk/riskManager.js';
 import { riskBudget, contractRoom } from '../risk/propRules.js';
@@ -35,6 +35,6 @@ export function run(ctx) {
     status: 'done',
     inputs: { topStrategy: top?.name || null },
     outputs: { plan, riskReady: gate.ok, note: 'DEMO only. Needs approval.' },
-    reasoning: `Prepared a demo plan for ${top?.name || 'no strategy'}. ${planText}Nothing opens without approval. ${gate.ok ? 'Risk engine ready.' : gate.reason}`,
+    reasoning: `Prepared a demo plan for ${top?.name || 'no strategy'}. ${planText}${gate.ok ? 'Risk engine ready.' : gate.reason}`,
   };
 }

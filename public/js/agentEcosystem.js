@@ -13,12 +13,12 @@
 //
 //  Agents only inform: they never trade or change risk.
 // =============================================================================
-import { api, $, el, fmtTime } from './api.js?v=2';
+import { api, $, el, fmtTime } from './api.js?v=3';
 
 // Where a message's data came from.
 function sourcePill(source) {
   const s = String(source || '').toLowerCase();
-  if (s === 'real' || s === 'real-proxy' || s === 'tradingview') return el('span', { class: 'tag tag-real' }, 'REAL');
+  if (s === 'real' || s === 'real-proxy' || s === 'tradingview' || s === 'cnbc') return el('span', { class: 'tag tag-real' }, 'REAL');
   if (s === 'illustrative') return el('span', { class: 'tag tag-synthetic' }, 'ILLUSTRATIVE');
   if (s === 'synthetic') return el('span', { class: 'tag tag-synthetic' }, 'GENERATED (OLD)');
   return el('span', { class: 'tag tag-none' }, 'NO DATA');

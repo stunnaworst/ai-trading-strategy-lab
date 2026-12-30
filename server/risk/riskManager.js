@@ -5,7 +5,7 @@
 //  whole contracts, worked out from the stop distance and the contract's dollar
 //  value per point:
 //
-//     loss per contract = (stop distance + slippage) x point value
+//     loss per contract = (stop distance + slippage) x point value + fees
 //     contracts         = floor(allowed risk / loss per contract)
 //
 //  Which rules apply (daily loss, drawdown, contract cap) comes from the active
@@ -28,10 +28,11 @@ export function practicePositions() {
 }
 export const openPositions = () => practicePositions().filter((p) => p.status === 'open');
 
-/** Profit or loss in dollars for a position at a given price. */
+/** Profit or loss in dollars at a given price, after the round-trip fees. */
 export function pnlAt(pos, price) {
-  const pv = contractSpec(pos.symbol)?.pointValue ?? 1;
-  return (price - pos.entry) * pos.qty * pv * (pos.side === 'long' ? 1 : -1);
+  const spec = contractSpec(pos.symbol);
+  const move = (price - pos.entry) * pos.qty * (spec?.pointValue ?? 1) * (pos.side === 'long' ? 1 : -1);
+  return move - pos.qty * (spec?.fee ?? 0);
 }
 
 /** Current risk snapshot for the UI. */
@@ -69,11 +70,11 @@ export function sizePosition({ symbol, entryPrice, atrValue, allowedRisk, tier =
   const spec = contractSpec(symbol);
   if (!spec) throw new Error(`${symbol} is not tradeable here`);
   const c = config.risk;
-  const { pointValue, tickSize } = spec;
+  const { pointValue, tickSize, fee } = spec;
 
   const stopDistance = roundToTick(Math.max(atrValue * c.atrStopMultiple, entryPrice * c.minStopPct), tickSize, 'up');
   const slippage = c.slippageTicks * tickSize;
-  const riskPerContract = (stopDistance + slippage) * pointValue;
+  const riskPerContract = (stopDistance + slippage) * pointValue + fee;
   const tierSize = TIER_SIZE[tier] ?? 0;
   const riskBudget = Math.max(0, allowedRisk * tierSize);
 
@@ -81,13 +82,15 @@ export function sizePosition({ symbol, entryPrice, atrValue, allowedRisk, tier =
   const qty = Math.max(0, Math.min(byRisk, maxContracts));
   const entry = roundToTick(entryPrice, tickSize);
   return {
-    symbol, qty, entry, pointValue, tickSize, stopDistance, slippage,
+    symbol, qty, entry, pointValue, tickSize, fee, stopDistance, slippage,
     targetDistance: roundToTick(stopDistance * c.rewardToRisk, tickSize, 'up'),
     stop: roundToTick(entry - stopDistance, tickSize),
     takeProfit: roundToTick(entry + stopDistance * c.rewardToRisk, tickSize, 'up'),
     riskPerContract: +riskPerContract.toFixed(2),
     riskBudget: +riskBudget.toFixed(2),
     riskAmount: +(qty * riskPerContract).toFixed(2),
+    fees: +(qty * fee).toFixed(2),
+    rewardAmount: +(qty * (roundToTick(stopDistance * c.rewardToRisk, tickSize, 'up') * pointValue - fee)).toFixed(2),
     notional: +(qty * entry * pointValue).toFixed(2),
     tier, tierSize,
     cappedBy: qty === 0 ? null : (qty < byRisk ? 'contract limit' : 'risk'),
@@ -113,7 +116,7 @@ const HALT_TEXT = {
 export const haltText = (reason) => HALT_TEXT[reason] || reason || 'unknown reason';
 
 /** Record a filled DEMO position. Called by demoTrading once a fill price exists. */
-export function recordOpen({ order, fillPrice, barTime, delayed }) {
+export function recordOpen({ order, fillPrice, barTime, delayed, source = 'cnbc' }) {
   const { sizing } = order;
   const position = {
     id: nextId('pos'),
@@ -134,9 +137,10 @@ export function recordOpen({ order, fillPrice, barTime, delayed }) {
     unrealizedPnl: 0,
     lastPrice: fillPrice,
     fillBarT: barTime,
-    dataSource: delayed ? 'tradingview-delayed' : 'tradingview',
+    dataSource: delayed ? `${source}-delayed` : source,
     demo: true,
   };
+  position.unrealizedPnl = +pnlAt(position, fillPrice).toFixed(2); // starts at minus the fees
   state.positions.push(position);
   persistPosition(position);
   audit('order', `DEMO BUY ${position.qty} ${position.symbol} @ ${position.entry} (stop ${position.stop}, target ${position.takeProfit}, `
@@ -145,20 +149,20 @@ export function recordOpen({ order, fillPrice, barTime, delayed }) {
   return position;
 }
 
-/** Close a DEMO position at a price and book the result. */
-export function closeDemoPosition(positionId, exitPrice, reason = 'manual') {
+/** Close a DEMO position at a price and book the result. `at` = when it happened. */
+export function closeDemoPosition(positionId, exitPrice, reason = 'manual', at = Date.now()) {
   const pos = state.positions.find((p) => p.id === positionId && p.status === 'open');
   if (!pos) return { ok: false, error: 'Position not found or already closed' };
   const pnl = +pnlAt(pos, exitPrice).toFixed(2);
   Object.assign(pos, {
     status: 'closed', exit: exitPrice, lastPrice: exitPrice, pnl, unrealizedPnl: 0,
-    closedAt: new Date().toISOString(), closeReason: reason,
+    closedAt: new Date(at).toISOString(), closeReason: reason,
   });
   state.risk.equity = +(state.risk.equity + pnl).toFixed(2);
   state.risk.realizedPnlToday = +(state.risk.realizedPnlToday + pnl).toFixed(2);
   persistPosition(pos);
   persistRisk();
-  audit('order', `DEMO SELL ${pos.qty} ${pos.symbol} @ ${exitPrice} P&L $${pnl} (${reason})`, { positionId, pnl, reason }, 'risk');
+  audit('order', `DEMO SELL ${pos.qty} ${pos.symbol} @ ${exitPrice} P&L $${pnl} after fees (${reason})`, { positionId, pnl, reason }, 'risk');
   notifyStub('position_closed', pos);
   return { ok: true, position: pos };
 }

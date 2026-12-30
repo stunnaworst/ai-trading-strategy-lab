@@ -1,6 +1,6 @@
 // =============================================================================
 //  routes/pipeline.js — Start a pipeline run, stream it via SSE, fetch results.
-//  Admin only: results contain TradingView prices licensed to the owner.
+//  Admin only: results contain market prices.
 // =============================================================================
 import { Router } from 'express';
 import { startRun, getRun } from '../services/pipeline.js';

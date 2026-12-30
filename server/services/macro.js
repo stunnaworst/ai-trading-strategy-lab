@@ -2,7 +2,7 @@
 //  macro.js — NASDAQ-affecting MACRO + NEWS context (KB 05 & 06).
 //
 //  >>> NO CROSS-ASSET OR MEGA-CAP FEED IS CONFIGURED. <<<
-//  (NQ, MNQ, ES and MES prices come from TradingView: services/tradingview.js.)
+//  (NQ, MNQ, ES and MES prices come from the futures feed: services/freeFeed.js.)
 //  Yahoo Finance was removed per explicit user directive ("stop using yahoo
 //  completely"). It was the single real source for cross-asset quotes, mega-cap
 //  % moves, and search headlines here. With it gone, those readings are now

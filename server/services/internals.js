@@ -2,11 +2,11 @@
 //  internals.js — do the Nasdaq-100 and the S&P 500 agree right now?
 //
 //  A real breadth read ($ADD, $TICK, $VOLD) needs exchange data the lab does not
-//  have, so it is not shown or estimated. What TradingView does give us is NQ and
+//  have, so it is not shown or estimated. What the price feed gives us is NQ and
 //  ES. If both are up since the session opened, they agree on up. That is all this
 //  says, and that is how it is labelled.
 // =============================================================================
-import { sessionChangePct, feedStatus } from './tradingview.js';
+import { sessionChangePct, feedStatus, activeSource } from './tradingview.js';
 
 const FLAT_PCT = 0.05; // moves smaller than this count as flat
 
@@ -24,7 +24,7 @@ export async function computeInternals() {
   const known = nq != null && es != null;
   const agree = known && nq === es && nq !== 'flat';
   return {
-    dataSource: known ? 'tradingview' : 'none',
+    dataSource: known ? activeSource() : 'none',
     nq, es,
     bias: agree ? (nq === 'up' ? 'bullish' : 'bearish') : 'neutral',
     confirming: agree,

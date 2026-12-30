@@ -27,7 +27,8 @@ export const api = {
   logout: () => post('/api/admin/logout'),
   changePassword: (current, next) => post('/api/admin/password', { current, next }),
 
-  // ---- TradingView feed ----
+  // ---- Prices ----
+  bars: (symbol, timeframe) => jsonFetch(`/api/ohlcv?symbol=${symbol}&timeframe=${timeframe}`),
   feed: () => jsonFetch('/api/tradingview/status'),
   feedSetup: () => jsonFetch('/api/tradingview/setup'),
 
@@ -35,9 +36,14 @@ export const api = {
   runPipeline: (symbol, timeframe) => post('/api/pipeline/run', { symbol, timeframe }),
   lastRun: () => jsonFetch('/api/pipeline/last'),
 
+  // ---- Agent + sizing ----
+  agent: () => jsonFetch('/api/agent/status'),
+  agentMode: (mode) => post('/api/agent/mode', { mode }),
+  sizing: () => jsonFetch('/api/risk/sizing'),
+
   // ---- Demo trading ----
-  gate: (strategyId) => jsonFetch(`/api/trading/gate/${encodeURIComponent(strategyId)}`),
-  approve: (strategyId) => post('/api/trading/approve', { strategyId }),
+  gate: (strategyId, runId) => jsonFetch(`/api/trading/gate/${encodeURIComponent(strategyId)}?run=${encodeURIComponent(runId || '')}`),
+  approve: (strategyId, runId) => post('/api/trading/approve', { strategyId, runId }),
   reject: (strategyId, reason) => post('/api/trading/reject', { strategyId, reason }),
   positions: () => jsonFetch('/api/trading/positions'),
   kill: () => post('/api/risk/kill'),

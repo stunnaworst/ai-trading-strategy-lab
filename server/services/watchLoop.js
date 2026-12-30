@@ -86,7 +86,7 @@ async function tick() {
   try { newsGuard = evaluateNewsGuard(); } catch (e) { newsGuard = null; }
 
   // Close demo trades when the session or a news window requires it. The same
-  // check runs on its own timer and after every TradingView bar.
+  // check runs on its own timer and after every new bar.
   try { housekeeping(); } catch { /* never let enforcement crash the watch loop */ }
 
   // News-guard WINDOW logging → record the initial state once at startup, then
@@ -165,7 +165,7 @@ async function tick() {
       nq: internals.nq,
       es: internals.es,
       confirming: internals.confirming,
-      dataSource: internals.dataSource,          // tradingview | none
+      dataSource: internals.dataSource,          // cnbc | tradingview | none
       note: internals.note,
     },
     macro: {

@@ -5,7 +5,7 @@
 //  WHAT IT DOES
 //   1. recordObservations(snapshot): once per trading day, near the cash close,
 //      it notes whether related instruments moved the same way that day. It uses
-//      REAL readings only: NQ and ES from TradingView, plus any macro reading
+//      REAL readings only: NQ and ES from the price feed, plus any macro reading
 //      tagged REAL. Pairs without two real readings are skipped.
 //   2. learnedInteractions(): counts on how many days a pair moved the way the
 //      illustrative prior predicted. A pair stays WARMING_UP until it has
@@ -55,7 +55,7 @@ function realReadings(snapshot) {
   const out = {};
   for (const s of ['NQ', 'ES']) {
     const pct = feedStatus(s).usable ? sessionChangePct(s) : null;
-    if (pct != null) out[s] = { changePct: pct, source: 'TradingView' };
+    if (pct != null) out[s] = { changePct: pct, source: 'Price feed' };
   }
   const macro = snapshot?.macro;
   if (!macro) return out;

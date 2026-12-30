@@ -2,7 +2,7 @@
 //  agents.js (frontend) — Renders the agent cards, the votes panel, the
 //  consensus meter, and the "How the AI decided" chains.
 // =============================================================================
-import { $, el, fmtNum } from './api.js?v=2';
+import { $, el, fmtNum } from './api.js?v=3';
 
 /** Render all agent cards (inputs → reasoning → outputs). */
 export function renderAgents(agents) {
@@ -70,7 +70,7 @@ export function renderHowDecided(result) {
     {
       title: 'Regime decision',
       steps: [
-        ['Input', `TradingView ${result.timeframe} bars for ${result.symbol}: 50-bar average slope and ATR`],
+        ['Input', `${result.timeframe} bars for ${result.symbol}: 50-bar average slope and ATR`],
         ['Reasoning', result.agents.find((a) => a.id === 'regime')?.reasoning],
         ['Output', `Regime = ${result.regime?.label}`],
       ],
@@ -88,7 +88,7 @@ export function renderHowDecided(result) {
       steps: [
         ['Input', `${result.votes?.length ?? 0} agent votes on ${top?.name || 'top strategy'}`],
         ['Reasoning', `Weighted approval = ${result.consensus.score}%. ${result.consensus.approve} approve / ${result.consensus.hold} hold / ${result.consensus.reject} reject.`],
-        ['Output', `${result.consensus.label}. ${topCard?.signal === 'long' ? '' : 'There is no buy signal right now, so it cannot trade. '}Nothing opens without your approval.`],
+        ['Output', `${result.consensus.label}. ${topCard?.signal === 'long' ? '' : 'There is no buy signal right now, so it cannot trade.'}`],
       ],
     },
   ];

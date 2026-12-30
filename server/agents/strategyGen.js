@@ -21,7 +21,10 @@ export function run(ctx) {
   const candidates = all.map((s) => {
     const params = { ...s.defaultParams };
     // Is this strategy asking for a long on the newest finished bar?
-    const signal = s.signals(ctx.bars, params).at(-1) === 1 ? 'long' : 'flat';
+    const marks = s.signals(ctx.bars, params);
+    const signal = marks.at(-1) === 1 ? 'long' : 'flat';
+    // When this signal began, so one signal is only ever traded once.
+    const signalSince = signal === 'long' ? ctx.bars[marks.lastIndexOf(0) + 1].t : null;
     const regimeFit =
       (favorTrend && s.family === 'Trend') ||
       (!favorTrend && s.family === 'Mean-Reversion')
@@ -39,7 +42,7 @@ export function run(ctx) {
       bestRegime: s.bestRegime,
       worstRegime: s.worstRegime,
       regimeFit,
-      signal,
+      signal, signalSince,
       // C7 — NASDAQ/NQ setup framing (KB 07). setupLabel drives the trend-vs-range
       // pill on the card; nqSetup names the documented intraday setup it proxies.
       setupLabel: s.setupLabel || (s.family === 'Mean-Reversion' ? 'range' : s.family === 'Breakout' ? 'breakout' : 'trend'),

@@ -37,7 +37,7 @@ let state = {
   flags: [],                // notable flags for this cycle (e.g. NQ-movers)
   agents: {},               // { AgentId: { lastFinding, ts, dataSource, label } }
   lastError: null,          // last patch error (contained), for diagnostics
-  honesty: 'Shared notes for the agents. Index direction comes from TradingView when it is '
+  honesty: 'Shared notes for the agents. Index direction comes from the price feed when it is '
     + 'connected; macro readings have no feed. Inform-only: agents never trade or change risk. '
     + 'Not financial advice.',
 };
