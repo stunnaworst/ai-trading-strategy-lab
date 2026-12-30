@@ -8,9 +8,9 @@ import { $ } from './api.js';
 const NS = 'http://www.w3.org/2000/svg';
 
 const COLORS = {
-  research: '#7c5cff',
-  strategy: '#5b8cff',
-  symbol: '#28c08a',
+  research: '#b0a4f5',
+  strategy: '#74aaff',
+  symbol: '#45c28e',
 };
 
 function svgEl(tag, attrs = {}) {

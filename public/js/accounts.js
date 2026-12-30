@@ -177,20 +177,20 @@ export async function renderAccounts() {
     <div class="acct-notice">${NOTICE}</div>
     <div class="acct-cards">${data.accounts.map(profileCard).join('')}</div>
 
-    <h3 class="section-label">Live prop-rule status — enforced on the active DEMO account</h3>
+    <h3 class="section-label">Prop-rule status on the active DEMO account</h3>
     <div id="rules-host">${renderStatus(status)}</div>
 
-    <h3 class="section-label">Configure a Tradeify profile (config only)</h3>
-    ${configForm(presets)}
+    <details><summary>Configure a Tradeify profile (config only)</summary>
+    ${configForm(presets)}</details>
 
-    <h3 class="section-label">Tradeify rules in force (modelled — verify in Help Center)</h3>
-    <ul class="rule-list">${tradeify.rules.map((r) => `<li>${r}</li>`).join('')}</ul>
+    <details><summary>Tradeify rules in force (modelled, verify in the Help Center)</summary>
+    <ul class="rule-list">${tradeify.rules.map((r) => `<li>${r}</li>`).join('')}</ul></details>
 
-    <h3 class="section-label">NinjaTrader / Tradeify connection — <span class="tag-synthetic">NOT CONNECTED</span></h3>
-    <ul class="rule-list">${conn.points.map((p) => `<li>${p}</li>`).join('')}</ul>
+    <details><summary>NinjaTrader / Tradeify connection <span class="tag-none tag">NOT CONNECTED</span></summary>
+    <ul class="rule-list">${conn.points.map((p) => `<li>${p}</li>`).join('')}</ul></details>
 
-    <h3 class="section-label">NinjaTrader order preview (dry-run) — uses the resolved front-month contract</h3>
-    ${ntPreview()}`;
+    <details><summary>NinjaTrader order preview (dry run, front-month contract)</summary>
+    ${ntPreview()}</details>`;
 
   wire(host);
 }

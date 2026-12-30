@@ -101,7 +101,7 @@ function render(state) {
   // ---- Message feed (newest first) -----------------------------------------
   const recent = state.recent || [];
   const feed = el('div', { class: 'watch-block' }, [
-    el('div', { class: 'section-label' }, '📨 Inter-agent message feed (newest first)'),
+    el('div', { class: 'section-label' }, 'Message feed, newest first'),
   ]);
   if (recent.length) {
     const items = recent.map((m) => el('div', { class: 'ae-msg' }, [

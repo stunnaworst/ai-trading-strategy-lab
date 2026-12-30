@@ -3,13 +3,13 @@
 // =============================================================================
 import { Router } from 'express';
 import { getOHLCV } from '../services/dataService.js';
-import { UNIVERSE } from '../config.js';
+import { UNIVERSE, PRIMARY_FOCUS } from '../config.js';
 
 export const dataRouter = Router();
 
 /** GET /api/universe — the instruments available in Phase 1. */
 dataRouter.get('/universe', (_req, res) => {
-  res.json({ universe: UNIVERSE });
+  res.json({ universe: UNIVERSE, focus: PRIMARY_FOCUS }); // focus = UI default
 });
 
 /** GET /api/ohlcv?symbol=AAPL&timeframe=daily — raw OHLCV with dataSource label. */

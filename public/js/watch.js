@@ -17,7 +17,8 @@ import { api, $, el, fmtPct } from './api.js';
 // Small helper: a REAL / ILLUSTRATIVE source pill for a data point.
 function sourcePill(source) {
   const s = String(source || '').toLowerCase();
-  const real = s === 'yahoo' || s === 'real' || s === 'real-proxy';
+  if (s === 'unavailable' || s === 'none') return el('span', { class: 'tag tag-none' }, 'NO FEED');
+  const real = s === 'real' || s === 'real-proxy';
   return el('span', { class: `tag ${real ? 'tag-real' : 'tag-synthetic'}` },
     real ? 'REAL' : 'ILLUSTRATIVE');
 }
@@ -82,7 +83,7 @@ function render(w) {
     el('div', { class: 'section-label' }, [
       'Macro & mega-cap read ',
       m.anyRealData ? el('span', { class: 'tag tag-real' }, 'REAL data present')
-                    : el('span', { class: 'tag tag-synthetic' }, 'ILLUSTRATIVE'),
+                    : el('span', { class: 'tag tag-none' }, 'NO PRICE FEED'),
     ]),
     el('div', { class: 'watch-metrics' }, [
       metric((m.riskTilt || '—').toUpperCase(), 'Risk tilt',
@@ -93,7 +94,7 @@ function render(w) {
 
   // Mega-cap rows.
   if ((m.megaCaps || []).length) {
-    const rows = m.megaCaps.map((c) =>
+    const rows = m.megaCaps.filter(hasMove).map((c) =>
       el('div', { class: 'watch-row' }, [
         el('span', { class: 'wr-sym' }, c.symbol),
         el('span', { class: `wr-move ${c.changePct > 0 ? 'bias-up' : c.changePct < 0 ? 'bias-down' : ''}` }, fmtPct(c.changePct)),
@@ -101,34 +102,45 @@ function render(w) {
         sourcePill(c.source),
       ]));
     macroBlock.append(el('div', { class: 'watch-rows' }, rows));
+    macroBlock.append(noFeedLine('Mega-caps', m.megaCaps.filter((c) => !hasMove(c)).map((c) => c.symbol)));
   }
 
   // Cross-asset rows.
   if ((m.crossAsset || []).length) {
-    macroBlock.append(el('div', { class: 'section-label sub' }, 'Cross-asset'));
-    const rows = m.crossAsset.map((c) =>
+    const rows = m.crossAsset.filter(hasMove).map((c) =>
       el('div', { class: 'watch-row' }, [
         el('span', { class: 'wr-sym' }, c.label),
         el('span', { class: `wr-move ${c.changePct > 0 ? 'bias-up' : c.changePct < 0 ? 'bias-down' : ''}` }, fmtPct(c.changePct)),
+        el('span', {}, ''),
         sourcePill(c.source),
       ]));
     macroBlock.append(el('div', { class: 'watch-rows' }, rows));
+    macroBlock.append(noFeedLine('Cross-asset', m.crossAsset.filter((c) => !hasMove(c)).map((c) => c.label)));
   }
 
   // Next high-impact econ window.
   const next = m.nextHighImpact;
   macroBlock.append(el('p', { class: 'hint' },
-    next ? `⏰ Next high-impact event: ${next.label} in ~${next.minutesAway} min (ET).`
+    next ? `Next high-impact event: ${next.label} in ~${next.minutesAway} min (ET).`
          : 'No high-impact econ event imminent.'));
   root.append(macroBlock);
 
   // ---- Notable changes (what the loop just audited) ------------------------
   root.append(el('div', { class: 'watch-block' }, [
-    el('div', { class: 'section-label' }, '🔔 Notable changes this tick'),
+    el('div', { class: 'section-label' }, 'Notable changes this tick'),
     (w.notable || []).length
       ? el('ul', { class: 'watch-notable' }, w.notable.map((n) => el('li', {}, n)))
       : el('p', { class: 'hint' }, 'No notable change on the latest tick — steady state.'),
   ]));
+}
+
+// Instruments with no reading are named on one line instead of a row of dashes each.
+const hasMove = (c) => c.changePct != null;
+function noFeedLine(group, names) {
+  if (!names.length) return '';
+  return el('p', { class: 'no-feed' }, [
+    `${group}: waiting for a price feed`, el('span', { class: 'syms' }, names.join(', ')),
+  ]);
 }
 
 // Small local formatters (keep this module self-contained).

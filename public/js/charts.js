@@ -4,8 +4,11 @@
 // =============================================================================
 import { $, el } from './api.js';
 
-const AX = '#9aa7bd';
-const GRID = 'rgba(255,255,255,0.05)';
+// Colours come from the CSS tokens so charts follow the theme in styles.css.
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const AX = css('--text-dim');
+const GRID = css('--border-soft');
+window.Chart.defaults.font.family = css('--font');
 let priceChart, equityChart;
 
 const baseOpts = (titleCb) => ({
@@ -13,12 +16,12 @@ const baseOpts = (titleCb) => ({
   maintainAspectRatio: false,
   interaction: { mode: 'index', intersect: false },
   plugins: {
-    legend: { labels: { color: AX, boxWidth: 12, font: { size: 11 } } },
-    tooltip: { callbacks: titleCb ? { label: titleCb } : {} },
+    legend: { align: 'start', labels: { color: css('--text-muted'), boxWidth: 12, boxHeight: 2, font: { size: 12 } } },
+    tooltip: { backgroundColor: css('--bg-elev-2'), borderColor: css('--border'), borderWidth: 1, cornerRadius: 4, padding: 10, displayColors: false, callbacks: titleCb ? { label: titleCb } : {} },
   },
   scales: {
-    x: { ticks: { color: AX, maxTicksLimit: 8, font: { size: 10 } }, grid: { color: GRID } },
-    y: { ticks: { color: AX, font: { size: 10 } }, grid: { color: GRID } },
+    x: { ticks: { color: AX, maxTicksLimit: 8, maxRotation: 0, font: { size: 11 } }, grid: { display: false }, border: { color: GRID } },
+    y: { position: 'right', ticks: { color: AX, maxTicksLimit: 6, font: { size: 11 } }, grid: { color: GRID }, border: { display: false } },
   },
 });
 
@@ -34,9 +37,9 @@ export function renderPriceChart(result) {
       datasets: [{
         label: `${result.symbol} close (${result.dataSource})`,
         data: c,
-        borderColor: '#5b8cff',
-        backgroundColor: 'rgba(91,140,255,0.12)',
-        fill: true, tension: 0.2, pointRadius: 0, borderWidth: 2,
+        borderColor: css('--accent'),
+        backgroundColor: 'rgba(116,170,255,0.07)',
+        fill: true, tension: 0.2, pointRadius: 0, borderWidth: 1.5,
       }],
     },
     options: baseOpts(),
@@ -67,9 +70,9 @@ function drawEquity(result, strategyId) {
       datasets: [{
         label: `${strat.name} — BACKTEST equity (start=100)`,
         data: curve,
-        borderColor: '#7c5cff',
-        backgroundColor: 'rgba(124,92,255,0.12)',
-        fill: true, tension: 0.15, pointRadius: 0, borderWidth: 2,
+        borderColor: css('--backtest'),
+        backgroundColor: 'rgba(176,164,245,0.07)',
+        fill: true, tension: 0.15, pointRadius: 0, borderWidth: 1.5,
       }],
     },
     options: baseOpts((item) => ` Equity: ${item.formattedValue}`),

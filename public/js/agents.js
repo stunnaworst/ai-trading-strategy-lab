@@ -12,7 +12,6 @@ export function renderAgents(agents) {
     root.append(
       el('article', { class: 'agent-card', tabindex: '0', 'aria-label': `Agent: ${a.name}` }, [
         el('div', { class: 'agent-head' }, [
-          el('span', { class: 'agent-emoji', 'aria-hidden': 'true' }, a.emoji || '🤖'),
           el('span', { class: 'agent-name' }, a.name),
           el('span', { class: 'agent-status tag tag-real' }, a.status === 'done' ? 'done' : a.status),
         ]),
@@ -69,7 +68,7 @@ export function renderHowDecided(result) {
 
   const chains = [
     {
-      title: '🧭 Regime decision',
+      title: 'Regime decision',
       steps: [
         ['Input', `Price series for ${result.symbol}; SMA50 slope + ATR`],
         ['Reasoning', result.agents.find((a) => a.id === 'regime')?.reasoning],
@@ -77,7 +76,7 @@ export function renderHowDecided(result) {
       ],
     },
     {
-      title: '🏆 Top strategy selection',
+      title: 'Top strategy selection',
       steps: [
         ['Input', `${result.strategies?.length} backtested strategies + robustness`],
         ['Reasoning', result.agents.find((a) => a.id === 'ranking')?.reasoning],
@@ -85,9 +84,9 @@ export function renderHowDecided(result) {
       ],
     },
     {
-      title: '🗳️ Deploy recommendation',
+      title: 'Deploy recommendation',
       steps: [
-        ['Input', `9 agent votes on ${top?.name || 'top strategy'}`],
+        ['Input', `${result.votes?.length ?? 0} agent votes on ${top?.name || 'top strategy'}`],
         ['Reasoning', `Weighted approval = ${result.consensus.score}%. ${result.consensus.approve} approve / ${result.consensus.hold} hold / ${result.consensus.reject} reject.`],
         ['Output', `${result.consensus.label}. ${topCard?.overfitWarning ? 'Note: overfitting flagged.' : ''} Requires your approval to deploy.`],
       ],
@@ -120,6 +119,11 @@ function summarize(obj) {
 function renderKV(obj) {
   if (!obj || typeof obj !== 'object') return el('div', { class: 'kv' }, String(obj));
   const wrap = el('div', { class: 'kv' });
+  // A list of results (e.g. every ranked strategy): one readable line per item.
+  if (Array.isArray(obj)) {
+    obj.forEach((item) => wrap.append(el('span', { class: 'kv-list' }, fmtVal(item))));
+    return wrap;
+  }
   for (const [k, v] of Object.entries(obj)) {
     if (Array.isArray(v)) {
       wrap.append(el('span', {}, [el('b', {}, `${k}: `), `${v.length} item(s)`]));
@@ -136,6 +140,12 @@ function fmtVal(v) {
   if (v == null) return '—';
   if (typeof v === 'number') return fmtNum(v, 2).replace(/\.00$/, '');
   if (typeof v === 'boolean') return v ? 'yes' : 'no';
-  if (typeof v === 'object') return JSON.stringify(v).slice(0, 60);
+  if (typeof v === 'object') {
+    // Name first, then the first few plain values. Never raw JSON.
+    const facts = Object.entries(v)
+      .filter(([k, x]) => !['id', 'name'].includes(k) && x != null && typeof x !== 'object')
+      .slice(0, 4).map(([k, x]) => `${k} ${fmtVal(x)}`);
+    return [v.name, ...facts].filter(Boolean).join(', ');
+  }
   return String(v);
 }

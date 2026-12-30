@@ -7,8 +7,8 @@ import { $, el } from './api.js';
 
 const MODES = [
   {
-    key: 'demo', title: 'DEMO', badge: '✅ Active now', locked: false,
-    desc: 'Everything on this page. Real historical data, full agent pipeline, real server-side risk controls, and simulated demo trades.',
+    key: 'demo', title: 'DEMO', badge: 'ACTIVE', locked: false,
+    desc: 'Everything on this page. Synthetic prices (or history you upload), full agent pipeline, real server-side risk controls, and simulated demo trades.',
     bullets: [
       'No API keys required.',
       'Orders are simulated — nothing is sent to any broker.',
@@ -16,7 +16,7 @@ const MODES = [
     ],
   },
   {
-    key: 'paper', title: 'PAPER / TESTNET', badge: '🔒 Phase 2', locked: true,
+    key: 'paper', title: 'PAPER / TESTNET', badge: 'PHASE 2', locked: true,
     desc: 'Practice execution against free paper/testnet venues once API keys are connected (backend env only).',
     bullets: [
       'Alpaca paper trading — free, key-based (US stocks).',
@@ -25,7 +25,7 @@ const MODES = [
     ],
   },
   {
-    key: 'live', title: 'LIVE', badge: '🔒 Phase 3', locked: true,
+    key: 'live', title: 'LIVE', badge: 'PHASE 3', locked: true,
     desc: 'Real-money execution — unlocks only after a safety checklist. Canadian-compliance facts baked in:',
     bullets: [
       'Kraken (Payward Canada Inc., OSC/FINTRAC-registered) — best Canadian-compliant live crypto path; trade-only, IP-restricted keys.',
@@ -41,7 +41,7 @@ export function renderModes() {
   root.innerHTML = '';
   for (const m of MODES) {
     root.append(el('div', { class: `mode-card ${m.locked ? 'locked' : ''}` }, [
-      el('h4', {}, [m.title, el('span', { class: 'tag ' + (m.locked ? 'tag-synthetic' : 'tag-real') }, m.badge)]),
+      el('h4', {}, [m.title, el('span', { class: 'tag ' + (m.locked ? 'tag-none' : 'tag-real') }, m.badge)]),
       el('p', { class: 'hint' }, m.desc),
       el('ul', {}, m.bullets.map((b) => el('li', {}, b))),
     ]));

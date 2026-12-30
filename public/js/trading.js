@@ -22,8 +22,8 @@ function renderRiskPanel(risk) {
   root.innerHTML = '';
   if (risk.halted) {
     const banner = el('div', { class: 'risk-banner' },
-      risk.killSwitch ? '⛔ KILL SWITCH ENGAGED — all demo trading halted.' :
-        `⛔ TRADING HALTED — ${risk.haltReason}.`);
+      risk.killSwitch ? 'Kill switch engaged. All demo trading is halted.' :
+        `Trading halted: ${risk.haltReason}.`);
     root.parentElement.querySelector('.risk-banner')?.remove();
     root.before(banner);
   } else {
@@ -33,13 +33,13 @@ function renderRiskPanel(risk) {
     [fmtMoney(risk.equity), 'Demo equity'],
     [fmtPct(risk.dailyPnlPct), 'Daily P&L'],
     [`${risk.riskPerTradePct}%`, 'Risk / trade'],
-    [`ATR×${risk.atrStopMultiple}`, 'Stop dist'],
-    [`${risk.dailyLossLimitPct}%`, 'Daily limit'],
-    [risk.halted ? 'HALTED' : 'ARMED', 'Engine'],
+    [`ATR×${risk.atrStopMultiple}`, 'Stop distance'],
+    [`${risk.dailyLossLimitPct}%`, 'Engine loss limit'],
+    [risk.halted ? 'Halted' : 'Armed', 'Risk engine'],
   ];
   for (const [v, l] of stats) {
-    root.append(el('div', { class: `risk-stat ${l === 'Engine' && risk.halted ? 'risk-halted' : ''}` }, [
-      el('div', { class: 'rs-val' }, v),
+    root.append(el('div', { class: `risk-stat ${l === 'Risk engine' && risk.halted ? 'risk-halted' : ''}` }, [
+      el('div', { class: `rs-val ${l === 'Daily P&L' ? (risk.dailyPnlPct > 0 ? 'm-good' : risk.dailyPnlPct < 0 ? 'm-bad' : '') : ''}` }, v),
       el('div', { class: 'rs-label' }, l),
     ]));
   }

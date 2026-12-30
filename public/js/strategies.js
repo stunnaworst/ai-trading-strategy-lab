@@ -29,13 +29,13 @@ export function renderStrategies(strategies, onDeploy) {
           s.setupLabel ? el('span', { class: 'setup-pill' }, s.setupLabel) : null,
         ]),
         // NASDAQ/NQ setup this strategy proxies (KB 07).
-        s.nqSetup ? el('div', { class: 'strat-setup hint' }, `🎯 NASDAQ setup: ${s.nqSetup}`) : null,
+        s.nqSetup ? el('div', { class: 'strat-setup hint' }, `Index setup: ${s.nqSetup}`) : null,
 
         // CONFLUENCE — the KB 7-point checklist (the backbone of "most confident").
         confluenceBlock(s.confluence),
 
         // BACKTEST metrics — clearly labelled.
-        el('div', { class: 'section-label' }, '📊 Backtested (hypothetical)'),
+        el('div', { class: 'section-label' }, ['Backtest ', el('span', { class: 'tag tag-backtest' }, 'HYPOTHETICAL')]),
         el('div', { class: 'metric-grid' }, [
           metric(fmtPct(bt.expectedReturnPct), 'Exp. return/yr', bt.expectedReturnPct),
           metric(fmtNum(bt.sharpe), 'Sharpe', bt.sharpe),
@@ -46,7 +46,7 @@ export function renderStrategies(strategies, onDeploy) {
         ]),
 
         el('div', { class: 'section-label' }, 'Best / worst regime'),
-        el('div', { class: 'regime-line' }, `✅ Best: ${s.bestRegime || '—'}  ·  ⚠ Worst: ${s.worstRegime || '—'}`),
+        el('div', { class: 'regime-line' }, `Best: ${s.bestRegime || '—'} · Worst: ${s.worstRegime || '—'}`),
 
         el('div', { class: 'section-label' }, 'Why it may work'),
         el('div', { class: 'strat-why' }, s.why || s.description),
@@ -59,10 +59,10 @@ export function renderStrategies(strategies, onDeploy) {
 
         el('div', { class: 'strat-actions' }, [
           el('button', {
-            class: 'btn btn-primary',
+            class: `btn ${s.rank === 1 ? 'btn-primary' : ''}`,
             'data-strategy': s.id,
             onclick: () => onDeploy(s.id),
-          }, '🚀 Deploy to DEMO'),
+          }, 'Review and deploy to DEMO'),
         ]),
       ])
     );
@@ -78,7 +78,7 @@ function confluenceBlock(conf) {
   if (!conf) return null;
   const tierClass = conf.tier === 'full' ? 'tier-full' : conf.tier === 'half' ? 'tier-half' : 'tier-none';
   return el('div', { class: 'confluence-block' }, [
-    el('div', { class: 'section-label' }, '🎯 Confluence — KB 7-point checklist'),
+    el('div', { class: 'section-label' }, 'Confluence, 7-point checklist'),
     el('div', { class: 'confluence-head' }, [
       el('span', { class: `confluence-score ${tierClass}` }, `${conf.score}/${conf.max}`),
       el('span', { class: `tier-pill ${tierClass}` }, conf.tierLabel),
