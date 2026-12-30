@@ -33,7 +33,7 @@ hands approval back to the admin. It keeps running with the page closed, as long
 | What | Source | Used for trades? |
 |---|---|---|
 | Contract prices | 1-minute NQ and ES bars from CNBC's public chart feed, once a minute | Yes |
-| Index chart | TradingView's embedded chart (Nasdaq-100 / S&P 500 CFD) | No, watching only |
+| Index charts | TradingView's embedded charts (Nasdaq-100 / S&P 500 CFD) | No, watching only |
 | TradingView alert | Optional webhook, paid plan | Manual approval only |
 
 MNQ is priced from NQ and MES from ES: same index, same tick. The CNBC feed is free and needs no
@@ -101,7 +101,8 @@ server/agents/                   the analysis steps and their votes
 server/store/                    SQLite (server/data/lab.db, git-ignored)
 public/js/agent.js               agent status, session track, last check
 public/js/sizing.js              position size panel
-public/js/market.js              charts, price tiles, TradingView guide
+public/js/market.js              the four futures charts, index charts, TradingView guide
+public/js/tradeBoxes.js          draws each demo trade's entry, stop and target on its chart
 public/js/trading.js             account strip, trades, approval screen
 public/js/accounts.js            rule status and account form
 test/lab.test.js                 tests

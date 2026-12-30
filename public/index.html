@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Trading Strategy Lab | Demo</title>
   <meta name="description" content="Practice futures trading on real NQ and ES prices with 100K challenge rules. An agent approves demo trades. No real orders are placed." />
-  <link rel="stylesheet" href="/css/styles.css?v=8" />
+  <link rel="stylesheet" href="/css/styles.css?v=9" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'><rect width='30' height='30' rx='5' fill='%2313161a'/><rect x='5' y='13' width='5' height='9' fill='%23f4717f'/><rect x='12.5' y='6' width='5' height='14' fill='%2345c28e'/><rect x='20' y='10' width='5' height='9' fill='%2345c28e'/></svg>" />
 </head>
 <body>
@@ -91,26 +91,14 @@
     <!-- ================= Market (market.js) ================= -->
     <section id="market-section" class="panel" aria-label="Market">
       <h2 class="panel-title">Market
-        <span class="segmented" role="group" aria-label="Chart">
-          <button type="button" class="admin-only" data-chart="MNQ" aria-pressed="false">MNQ</button>
-          <button type="button" class="admin-only" data-chart="NQ" aria-pressed="false">NQ</button>
-          <button type="button" class="admin-only" data-chart="MES" aria-pressed="false">MES</button>
-          <button type="button" class="admin-only" data-chart="ES" aria-pressed="false">ES</button>
-          <button type="button" data-chart="nasdaq" aria-pressed="false">Nasdaq-100</button>
-          <button type="button" data-chart="sp500" aria-pressed="false">S&amp;P 500</button>
+        <span class="segmented admin-only" role="group" aria-label="Charts">
+          <button type="button" data-view="futures" aria-pressed="false">Futures</button>
+          <button type="button" data-view="index" aria-pressed="false">Indexes</button>
         </span>
       </h2>
-      <div class="market-grid">
-        <div>
-          <div id="chart-host" class="tv-chart"></div>
-          <p id="chart-note" class="hint"></p>
-        </div>
-        <div class="feed-side">
-          <h3 class="section-label">Prices the demo trades on</h3>
-          <div id="contracts" class="contracts"></div>
-          <p id="feed-line" class="hint" aria-live="polite"></p>
-        </div>
-      </div>
+      <div id="charts" class="charts"></div>
+      <p id="chart-note" class="hint"></p>
+      <p id="feed-line" class="hint" aria-live="polite"></p>
       <details id="feed-setup" class="feed-setup">
         <summary>Use your free TradingView account</summary>
         <ol class="setup-steps">
@@ -119,7 +107,7 @@
             <div class="link-row"><a class="btn btn-sm" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol=CME_MINI%3AMNQ1!&amp;interval=5">MNQ</a><a class="btn btn-sm" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol=CME_MINI%3ANQ1!&amp;interval=5">NQ</a><a class="btn btn-sm" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol=CME_MINI%3AMES1!&amp;interval=5">MES</a><a class="btn btn-sm" target="_blank" rel="noopener" href="https://www.tradingview.com/chart/?symbol=CME_MINI%3AES1!&amp;interval=5">ES</a></div></li>
           <li>That is all. The agent does not need TradingView: the lab gets its own prices every minute.</li>
         </ol>
-        <p class="hint">On the free plan TradingView shows these futures about 10 minutes late, so its chart will trail the one above.</p>
+        <p class="hint">On the free plan TradingView shows these futures about 10 minutes late, so its charts will trail the ones above.</p>
         <details id="paid-setup" class="feed-setup admin-only">
           <summary>Paid TradingView alerts (optional)</summary>
           <p class="warn-note">You do not need this. The free plan cannot send alerts to other sites, and TradingView's terms do not allow automated trading decisions on its data. While these alerts run, the agent stops approving and you approve each trade.</p>
@@ -335,6 +323,6 @@
 
   <!-- TradingView Lightweight Charts 5.4.0 (Apache-2.0), stored locally. -->
   <script src="/vendor/lightweight-charts.js?v=5.4.0"></script>
-  <script type="module" src="/js/main.js?v=11"></script>
+  <script type="module" src="/js/main.js?v=12"></script>
 </body>
 </html>

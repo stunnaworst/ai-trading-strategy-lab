@@ -5,7 +5,7 @@
 // =============================================================================
 import { api, $, el, toast } from './api.js?v=4';
 import { loadAdmin, wireAdmin, isAdmin } from './admin.js?v=3';
-import { startMarketPanel, refreshFeed, pickChart, showTrades } from './market.js?v=3';
+import { startMarketPanel, refreshFeed, pickChart, showTrades } from './market.js?v=4';
 import { renderPipelineSkeleton, streamPipeline } from './pipeline.js?v=4';
 import { renderAgents, renderVotes, renderHowDecided } from './agents.js?v=4';
 import { renderStrategies } from './strategies.js?v=4';
