@@ -3,7 +3,7 @@
 //  in New York, and how long until the demo must be flat. The futures session
 //  runs 6 PM to 5 PM ET, so it is often open when the stock market is not.
 // =============================================================================
-import { api, $ } from './api.js?v=3';
+import { api, $ } from './api.js?v=4';
 
 async function refresh() {
   try {

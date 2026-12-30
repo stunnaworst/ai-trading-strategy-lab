@@ -2,7 +2,7 @@
 //  trading.js (frontend) — account strip, demo positions, kill switch and the
 //  approval gate. Every number comes from the server; nothing is worked out here.
 // =============================================================================
-import { api, $, el, fmtMoney, fmtPnl, fmtPrice, toast } from './api.js?v=3';
+import { api, $, el, fmtMoney, fmtPnl, fmtPrice, toast } from './api.js?v=4';
 
 let gateStrategy = null;
 let gateRun = null;

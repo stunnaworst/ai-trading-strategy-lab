@@ -3,23 +3,23 @@
 //  an analysis (with live progress), and renders every dashboard panel from the
 //  result. Pure vanilla ES modules, no build step.
 // =============================================================================
-import { api, $, el, toast } from './api.js?v=3';
-import { loadAdmin, wireAdmin, isAdmin } from './admin.js?v=2';
-import { startMarketPanel, refreshFeed, pickChart, showTrades } from './market.js?v=2';
-import { renderPipelineSkeleton, streamPipeline } from './pipeline.js?v=3';
-import { renderAgents, renderVotes, renderHowDecided } from './agents.js?v=3';
-import { renderStrategies } from './strategies.js?v=3';
-import { startAgentPanel } from './agent.js?v=1';
-import { startSizingPanel, refreshSizing } from './sizing.js?v=1';
-import { renderResearchMap } from './researchMap.js?v=3';
-import { refreshPositions, wireRiskButtons, wireGate, openGate } from './trading.js?v=3';
-import { refreshAudit, wireAudit } from './audit.js?v=3';
-import { renderModes } from './modes.js?v=3';
-import { startClock } from './clock.js?v=3';
-import { startWatchPanel } from './watch.js?v=6';
-import { startAgentEcosystemPanel } from './agentEcosystem.js?v=4';
-import { renderAccounts } from './accounts.js?v=7';
-import { renderDailyJournal, wireJournal } from './journal.js?v=3';
+import { api, $, el, toast } from './api.js?v=4';
+import { loadAdmin, wireAdmin, isAdmin } from './admin.js?v=3';
+import { startMarketPanel, refreshFeed, pickChart, showTrades } from './market.js?v=3';
+import { renderPipelineSkeleton, streamPipeline } from './pipeline.js?v=4';
+import { renderAgents, renderVotes, renderHowDecided } from './agents.js?v=4';
+import { renderStrategies } from './strategies.js?v=4';
+import { startAgentPanel } from './agent.js?v=2';
+import { startSizingPanel, refreshSizing } from './sizing.js?v=2';
+import { renderResearchMap } from './researchMap.js?v=4';
+import { refreshPositions, wireRiskButtons, wireGate, openGate } from './trading.js?v=4';
+import { refreshAudit, wireAudit } from './audit.js?v=4';
+import { renderModes } from './modes.js?v=4';
+import { startClock } from './clock.js?v=4';
+import { startWatchPanel } from './watch.js?v=7';
+import { startAgentEcosystemPanel } from './agentEcosystem.js?v=5';
+import { renderAccounts } from './accounts.js?v=8';
+import { renderDailyJournal, wireJournal } from './journal.js?v=4';
 // ?v= is bumped on every import whose file changed, so browsers fetch the new one.
 
 // ---- Render a completed run ------------------------------------------------

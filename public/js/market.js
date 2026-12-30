@@ -8,8 +8,8 @@
 //      not allow CME futures in embedded charts. For watching only.
 //   3. One tile per contract, and the TradingView guide.
 // =============================================================================
-import { api, $, el, fmtPrice, fmtPct, toast } from './api.js?v=3';
-import { isAdmin } from './admin.js?v=2';
+import { api, $, el, fmtPrice, fmtPct, toast } from './api.js?v=4';
+import { isAdmin } from './admin.js?v=3';
 
 const WIDGET = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
 const INDEXES = { nasdaq: 'CAPITALCOM:US100', sp500: 'CAPITALCOM:US500' };

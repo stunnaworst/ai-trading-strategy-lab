@@ -2,7 +2,7 @@
 //  sizing.js (frontend) — how big a trade may be right now, per contract, and
 //  the rule behind it. The server does the sums (/api/risk/sizing).
 // =============================================================================
-import { api, $, el, fmtMoney } from './api.js?v=3';
+import { api, $, el, fmtMoney } from './api.js?v=4';
 
 const qty = (z, max) => el('td', { class: 'num' }, z.qty
   ? [el('strong', {}, String(z.qty)), el('span', { class: 'v-sub' }, `${fmtMoney(Math.round(z.risk))} at the stop`)]

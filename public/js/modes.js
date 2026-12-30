@@ -1,7 +1,7 @@
 // =============================================================================
 //  modes.js (frontend) — what demo, challenge and live each mean here.
 // =============================================================================
-import { $, el } from './api.js?v=3';
+import { $, el } from './api.js?v=4';
 
 const MODES = [
   {

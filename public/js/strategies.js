@@ -3,7 +3,7 @@
 //  7-point checklist behind the size, and why the setup might work. There are no
 //  performance figures here: the demo record is the only track record.
 // =============================================================================
-import { $, el } from './api.js?v=3';
+import { $, el } from './api.js?v=4';
 
 /**
  * @param {Array} strategies

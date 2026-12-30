@@ -2,7 +2,7 @@
 //  agents.js (frontend) — Renders the agent cards, the votes panel, the
 //  consensus meter, and the "How the AI decided" chains.
 // =============================================================================
-import { $, el, fmtNum } from './api.js?v=3';
+import { $, el, fmtNum } from './api.js?v=4';
 
 /** Render all agent cards (inputs → reasoning → outputs). */
 export function renderAgents(agents) {

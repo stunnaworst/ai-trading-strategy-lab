@@ -3,7 +3,7 @@
 //  approves trades, today's session on a 24-hour track, and why the last check
 //  did or did not lead to a trade. Everything comes from /api/agent/status.
 // =============================================================================
-import { api, $, el, toast } from './api.js?v=3';
+import { api, $, el, toast } from './api.js?v=4';
 
 const TONE = {
   watching: 'good', holding: 'accent', ordering: 'accent', manual: 'accent',

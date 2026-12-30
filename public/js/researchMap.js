@@ -3,7 +3,7 @@
 //  strategies → instrument. Custom SVG (no library) for maximum editability.
 //  Layout: research on the left, strategies stacked in the middle, symbol right.
 // =============================================================================
-import { $ } from './api.js?v=3';
+import { $ } from './api.js?v=4';
 
 const NS = 'http://www.w3.org/2000/svg';
 

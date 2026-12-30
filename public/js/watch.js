@@ -9,7 +9,7 @@
 //   - the macro read, with REAL / NO FEED on every figure,
 //   - the most recent changes the loop wrote to the audit trail.
 // =============================================================================
-import { api, $, el, fmtPct } from './api.js?v=3';
+import { api, $, el, fmtPct } from './api.js?v=4';
 
 // Small helper: a REAL / ILLUSTRATIVE source pill for a data point.
 function sourcePill(source) {

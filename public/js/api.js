@@ -97,7 +97,7 @@ export function el(tag, attrs = {}, children = []) {
 
 export const fmtPct = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(2)}%`);
 export const fmtNum = (v, d = 2) => (v == null ? '—' : Number(v).toFixed(d));
-export const fmtMoney = (v, d = 0) => (v == null ? '—' : `${v < 0 ? '-' : ''}$${Math.abs(Number(v)).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: 2 })}`);
+export const fmtMoney = (v, d = 0) => (v == null ? '—' : `${v < 0 ? '-' : ''}$${Math.abs(Number(v)).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(Number(v)) ? d : 2, maximumFractionDigits: 2 })}`);
 export const fmtPnl = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${fmtMoney(v)}`);
 export const fmtPrice = (v) => (v == null ? '—' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const fmtTime = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour12: false });

@@ -13,7 +13,7 @@
 //
 //  Agents only inform: they never trade or change risk.
 // =============================================================================
-import { api, $, el, fmtTime } from './api.js?v=3';
+import { api, $, el, fmtTime } from './api.js?v=4';
 
 // Where a message's data came from.
 function sourcePill(source) {

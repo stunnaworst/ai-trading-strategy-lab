@@ -9,8 +9,8 @@
 //
 //  No broker logins are ever asked for. Changes need the admin sign-in.
 // =============================================================================
-import { api, $, el, fmtMoney, toast } from './api.js?v=3';
-import { isAdmin } from './admin.js?v=2';
+import { api, $, el, fmtMoney, toast } from './api.js?v=4';
+import { isAdmin } from './admin.js?v=3';
 
 const TYPE = { DEMO: ['tag-demo', 'Demo'], PROP_CHALLENGE: ['tag-real', 'Challenge'], LIVE_FUNDED: ['tag-none', 'Live, locked'] };
 const TRAILS = { END_OF_DAY: 'end of day', INTRADAY: 'intraday' };

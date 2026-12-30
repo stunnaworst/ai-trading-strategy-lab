@@ -4,7 +4,7 @@
 //  This only decides what the page SHOWS. The server checks the sign-in again
 //  on every write, so hiding a button here is never the security.
 // =============================================================================
-import { api, $, toast } from './api.js?v=3';
+import { api, $, toast } from './api.js?v=4';
 
 let admin = false;
 export const isAdmin = () => admin;
