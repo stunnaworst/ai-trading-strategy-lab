@@ -1,18 +1,17 @@
 // =============================================================================
-//  pipeline.js (frontend) — Renders the 8-stage pipeline and consumes the
+//  pipeline.js (frontend) — Renders the 7-stage pipeline and consumes the
 //  Server-Sent Events stream, updating stage status + log lines live.
 // =============================================================================
-import { $, el } from './api.js';
+import { $, el } from './api.js?v=2';
 
 const STAGES = [
-  { key: 'ingest', name: 'Data ingestion' },
-  { key: 'research', name: 'Research extraction' },
-  { key: 'strategy', name: 'Strategy creation' },
-  { key: 'backtest', name: 'Backtesting' },
+  { key: 'ingest', name: 'TradingView bars' },
+  { key: 'research', name: 'Research' },
+  { key: 'strategy', name: 'Setups' },
   { key: 'risk', name: 'Risk checks' },
-  { key: 'voting', name: 'Agent voting' },
-  { key: 'deploy', name: 'Deployment (DEMO)' },
-  { key: 'monitor', name: 'Live monitoring' },
+  { key: 'voting', name: 'Agent votes' },
+  { key: 'deploy', name: 'Your approval' },
+  { key: 'monitor', name: 'Monitoring' },
 ];
 
 /** Build the initial (all-queued) pipeline UI. */
@@ -58,8 +57,9 @@ function addLog(key, line) {
  * Run the pipeline: POST to start, then open an SSE stream and wire events.
  * @param {object} startInfo { runId }
  * @param {function} onDone  called with the final result object
+ * @param {function} onFail  called with a message if the run or connection fails
  */
-export function streamPipeline(runId, onDone) {
+export function streamPipeline(runId, onDone, onFail) {
   renderPipelineSkeletonIfNeeded();
   const es = new EventSource(`/api/pipeline/stream/${runId}`);
 
@@ -86,10 +86,11 @@ export function streamPipeline(runId, onDone) {
       case 'error':
         es.close();
         addLog('ingest', `ERROR: ${evt.message}`);
+        onFail(evt.message);
         break;
     }
   };
-  es.onerror = () => { es.close(); };
+  es.onerror = () => { es.close(); onFail('Connection to the run was lost.'); };
   return es;
 }
 

@@ -4,7 +4,7 @@
 //  A single versioned, in-memory object every agent can READ and PATCH. It holds
 //  the current consolidated view of the market world the agents agree on:
 //    - session phase (from the watch snapshot),
-//    - breadth bias (DEMO proxy),
+//    - whether NQ and ES agree,
 //    - macro tilt,
 //    - news-guard state,
 //    - notable flags,
@@ -31,15 +31,15 @@ let state = {
   updatedAt: null,
   session: null,            // { session, subPhase, ... }
   marketBias: null,         // consolidated bias string
-  breadth: null,            // { bias, label, dataSource, ... } — DEMO proxy
+  breadth: null,            // { bias, label, dataSource, ... } from internals.js
   macroTilt: null,          // macro.riskTilt (often 'unknown' with no real feed)
   newsGuard: null,          // { tradeAllowed, blockNewEntries, calendarSource, ... }
   flags: [],                // notable flags for this cycle (e.g. NQ-movers)
   agents: {},               // { AgentId: { lastFinding, ts, dataSource, label } }
   lastError: null,          // last patch error (contained), for diagnostics
-  honesty: 'DEMO / Phase-1 shared world model. Breadth + macro readings are '
-    + 'SYNTHETIC/ILLUSTRATIVE (no real feed wired). INFORM-ONLY — agents never '
-    + 'trade or mutate risk. Not financial advice.',
+  honesty: 'Shared notes for the agents. Index direction comes from TradingView when it is '
+    + 'connected; macro readings have no feed. Inform-only: agents never trade or change risk. '
+    + 'Not financial advice.',
 };
 
 /** Read the live shared state object (DO NOT mutate the result; use patch()). */

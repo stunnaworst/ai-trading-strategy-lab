@@ -3,7 +3,7 @@
 //  Read-only view of /api/journal/today. All content comes from the server's
 //  real audit log + demo trade book (nothing is invented client-side).
 // =============================================================================
-import { api, $, fmtMoney, toast } from './api.js';
+import { api, $, fmtMoney, fmtPnl, toast } from './api.js?v=2';
 
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -18,9 +18,9 @@ function renderJournal(j) {
   // --- Performance summary ---
   parts.push(`
     <div class="jr-summary">
-      <div class="jr-kpi"><span>Net P&amp;L</span><strong class="${pnlClass(s.netPnl)}">${fmtMoney(s.netPnl)}</strong></div>
+      <div class="jr-kpi"><span>Net P&amp;L</span><strong class="${pnlClass(s.netPnl)}">${fmtPnl(s.netPnl)}</strong></div>
       <div class="jr-kpi"><span>Record</span><strong>${s.wins}W / ${s.losses}L${s.scratches ? ` / ${s.scratches}S` : ''}</strong></div>
-      <div class="jr-kpi"><span>Win rate</span><strong>${s.winRatePct}%</strong></div>
+      <div class="jr-kpi"><span>Win rate</span><strong>${s.tradesClosed ? `${s.winRatePct}%` : '—'}</strong></div>
       <div class="jr-kpi"><span>Closed / open</span><strong>${s.tradesClosed} / ${s.stillOpen}</strong></div>
       <div class="jr-kpi"><span>Audit events</span><strong>${s.auditEvents}</strong></div>
       ${s.halted ? `<div class="jr-kpi"><span>Status</span><strong class="jr-loss">HALTED: ${esc(s.haltReason)}</strong></div>` : ''}
@@ -39,7 +39,7 @@ function renderJournal(j) {
         <td class="num">${t.entry}</td>
         <td class="num">${t.exit ?? '—'}</td>
         <td class="num">${t.holdSeconds != null ? `${t.holdSeconds}s` : '—'}</td>
-        <td class="num ${pnlClass(t.pnl)}">${fmtMoney(t.pnl)}</td>
+        <td class="num ${pnlClass(t.pnl)}">${fmtPnl(t.pnl)}</td>
         <td>${esc(t.reason || '—')}</td>
       </tr>`).join('');
     parts.push(`
@@ -56,7 +56,7 @@ function renderJournal(j) {
 
   // --- Thought process (grouped audit) ---
   if (j.thoughtProcess.length) {
-    parts.push('<h4 class="jr-h">Thought process <span class="hint">(from the audit trail)</span></h4>');
+    parts.push('<h4 class="jr-h">What happened, from the audit trail</h4>');
     for (const c of j.thoughtProcess) {
       const items = c.events.map((e) =>
         `<li><code>${esc(e.time)}</code> <span class="jr-type">${esc(e.type)}</span> ${esc(e.message)}</li>`).join('');
@@ -68,7 +68,7 @@ function renderJournal(j) {
   if (j.ruleEvents.length) {
     const items = j.ruleEvents.map((e) =>
       `<li><code>${esc(e.time)}</code> <span class="jr-type">${esc(e.type)}</span> ${esc(e.message)}</li>`).join('');
-    parts.push(`<h4 class="jr-h">Rule &amp; guard events</h4><ul class="jr-events jr-rules">${items}</ul>`);
+    parts.push(`<h4 class="jr-h">Rules and news guard</h4><ul class="jr-events jr-rules">${items}</ul>`);
   }
 
   return parts.join('\n');

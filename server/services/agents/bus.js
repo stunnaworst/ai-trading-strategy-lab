@@ -36,8 +36,8 @@ emitter.setMaxListeners(50);
 // normalise to a known set for the UI / filters).
 const KNOWN_TYPES = new Set(['finding', 'alert', 'reaction', 'status']);
 
-// Valid honesty data-source tags. Everything in Phase 1 is synthetic/illustrative
-// or not-applicable; 'real' exists so the shape is ready for the future feed.
+// Valid honesty data-source tags. 'synthetic' only appears on
+// rows written before the TradingView feed existed.
 const KNOWN_SOURCES = new Set(['synthetic', 'real', 'illustrative', 'na']);
 
 /**

@@ -1,11 +1,10 @@
 // =============================================================================
 //  strategies.js — Strategy library. Each strategy is a small, readable object:
-//    { id, name, family, defaultParams, paramGrid, describe(), signals(bars,p) }
+//    { id, name, family, defaultParams, describe(), signals(bars,p) }
 //
 //  signals() returns an array aligned to bars where each element is a desired
-//  POSITION for the NEXT bar: 1 = long, 0 = flat. (Long/flat only in Phase 1 —
-//  simple and honest; shorting can be added later.) The backtest engine shifts
-//  signals by one bar to avoid look-ahead bias.
+//  POSITION for the NEXT bar: 1 = long, 0 = flat. (Long/flat only for now;
+//  shorting can be added later.) Demo orders fill on the NEXT bar received.
 // =============================================================================
 import { sma, ema, rsi, macd, bollinger, donchian } from './indicators.js';
 
@@ -16,12 +15,11 @@ export const STRATEGIES = {
     id: 'sma_cross',
     name: 'SMA Crossover',
     family: 'Trend',
-    // C7 — NASDAQ/NQ setup mapping (KB 07). Phase 1 uses daily/hourly bars, so
-    // these are higher-timeframe PROXIES for the listed intraday setups.
+    // C7 — NASDAQ/NQ setup mapping (KB 07). These are simplified
+    // versions of the listed intraday setups.
     setupLabel: 'trend',
-    nqSetup: 'Trend continuation (9/20-EMA-pullback proxy on daily/hourly)',
+    nqSetup: 'Trend continuation (simplified 9/20 EMA pullback)',
     defaultParams: { fast: 20, slow: 50 },
-    paramGrid: { fast: [10, 20, 30], slow: [50, 100, 150] },
     bestRegime: 'Trending',
     worstRegime: 'Choppy range',
     describe: (p) =>
@@ -41,7 +39,6 @@ export const STRATEGIES = {
     setupLabel: 'trend',
     nqSetup: 'Pullback to the 9/20 EMA on a trend day (KB setup #3)',
     defaultParams: { fast: 12, slow: 26 },
-    paramGrid: { fast: [8, 12, 20], slow: [26, 50, 100] },
     bestRegime: 'Trending',
     worstRegime: 'Choppy range',
     describe: (p) =>
@@ -61,7 +58,6 @@ export const STRATEGIES = {
     setupLabel: 'range',
     nqSetup: 'Mean reversion to VWAP/POC (KB setup #6) — best in positive-gamma ranges',
     defaultParams: { period: 14, buyBelow: 30, sellAbove: 55 },
-    paramGrid: { period: [7, 14, 21], buyBelow: [25, 30, 35] },
     bestRegime: 'Range / low-trend',
     worstRegime: 'Strong trend',
     describe: (p) =>
@@ -89,7 +85,6 @@ export const STRATEGIES = {
     setupLabel: 'breakout',
     nqSetup: 'Opening-range / range breakout (ORB proxy, KB setup #1) with trend alignment',
     defaultParams: { entry: 20, exit: 10 },
-    paramGrid: { entry: [20, 40, 55], exit: [10, 20] },
     bestRegime: 'Trending / expansion',
     worstRegime: 'Choppy range',
     describe: (p) =>
@@ -116,7 +111,6 @@ export const STRATEGIES = {
     setupLabel: 'trend',
     nqSetup: 'Trend continuation / momentum (KB setup #7) — negative-gamma momentum proxy',
     defaultParams: { fast: 12, slow: 26, signal: 9 },
-    paramGrid: { fast: [8, 12], slow: [21, 26], signal: [9] },
     bestRegime: 'Trending',
     worstRegime: 'Choppy range',
     describe: (p) =>
@@ -138,7 +132,6 @@ export const STRATEGIES = {
     setupLabel: 'range',
     nqSetup: 'Failed-breakout fade / mean reversion (KB setups #5 & #6)',
     defaultParams: { period: 20, mult: 2 },
-    paramGrid: { period: [14, 20, 30], mult: [1.5, 2, 2.5] },
     bestRegime: 'Range / low-trend',
     worstRegime: 'Strong trend',
     describe: (p) =>

@@ -4,23 +4,20 @@
 //  Polls GET /api/market/watch (the background watch-loop snapshot) and paints:
 //   - the session + adaptive cadence,
 //   - the overall market bias (breadth + macro),
-//   - the DEMO breadth internals ($ADD / $VOLD / $TICK proxies, clearly labelled),
-//   - the macro read (risk tilt, cross-asset, mega-cap moves — REAL vs ILLUSTRATIVE),
-//   - flagged NQ-movers + the next high-impact econ window,
-//   - the most recent "notable changes" the loop audited.
-//
-//  Honesty labels are first-class: breadth is always tagged DEMO-PROXY, and each
-//  mega-cap / cross-asset row shows whether its number is REAL or ILLUSTRATIVE.
+//   - NQ against ES from the TradingView feed (two indexes, not true breadth),
+//   - the news guard: whether new demo trades are allowed right now,
+//   - the macro read, with REAL / NO FEED on every figure,
+//   - the most recent changes the loop wrote to the audit trail.
 // =============================================================================
-import { api, $, el, fmtPct } from './api.js';
+import { api, $, el, fmtPct } from './api.js?v=2';
 
 // Small helper: a REAL / ILLUSTRATIVE source pill for a data point.
 function sourcePill(source) {
   const s = String(source || '').toLowerCase();
   if (s === 'unavailable' || s === 'none') return el('span', { class: 'tag tag-none' }, 'NO FEED');
   const real = s === 'real' || s === 'real-proxy';
-  return el('span', { class: `tag ${real ? 'tag-real' : 'tag-synthetic'}` },
-    real ? 'REAL' : 'ILLUSTRATIVE');
+  return el('span', { class: `tag ${real || s === 'tradingview' ? 'tag-real' : 'tag-synthetic'}` },
+    real || s === 'tradingview' ? 'REAL' : 'ILLUSTRATIVE');
 }
 
 // Bias → colour class.
@@ -38,10 +35,9 @@ function render(w) {
   root.innerHTML = '';
 
   // ---- Top row: session + market bias + last-updated -----------------------
-  const cadence = w.cadenceMs ? `${Math.round(w.cadenceMs / 1000)}s cadence` : '';
   root.append(el('div', { class: 'watch-top' }, [
     el('div', { class: 'watch-chip' }, [
-      el('span', { class: 'watch-k' }, 'Session'),
+      el('span', { class: 'watch-k' }, 'Stock session'),
       el('span', { class: 'watch-v' }, `${w.session?.session || '—'}${w.session?.subPhase ? ' · ' + w.session.subPhase : ''}`),
     ]),
     el('div', { class: 'watch-chip' }, [
@@ -50,39 +46,36 @@ function render(w) {
     ]),
     el('div', { class: 'watch-chip' }, [
       el('span', { class: 'watch-k' }, 'Updated'),
-      el('span', { class: 'watch-v' }, `tick #${w.tick} · ${cadence}`),
+      el('span', { class: 'watch-v' }, new Date(w.updatedAt).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }) + ' ET'),
     ]),
   ]));
 
-  // NOTE: the news-guard STILL runs server-side as a HARD gate on new demo
-  // entries, and the Step-6 decision-support object is still returned from
-  // /api/market/watch (w.newsGuard / w.decisionSupport). We intentionally do NOT
-  // render a "TRADE ALLOWED" banner here — the Watch panel keeps its original,
-  // pre-news-guard look; the backend behaviour is unchanged.
-
-  // ---- Breadth internals (DEMO proxy) --------------------------------------
+  // ---- News guard + NQ against ES ------------------------------------------
+  const guard = w.newsGuard || {};
   const b = w.breadth || {};
   root.append(el('div', { class: 'watch-block' }, [
     el('div', { class: 'section-label' }, [
-      'Breadth internals ',
-      el('span', { class: 'tag tag-demo' }, 'DEMO-PROXY'),
+      'News guard ',
+      guard.calendarIsReal ? el('span', { class: 'tag tag-real' }, 'REAL CALENDAR') : el('span', { class: 'tag tag-synthetic' }, 'APPROXIMATE TIMES'),
     ]),
+    el('p', { class: `guard-line ${guard.blockNewEntries ? 'bias-down' : 'bias-up'}` },
+      guard.blockNewEntries ? 'No new trades: inside a news window.' : 'Clear: no high-impact news window right now.'),
+    guard.window ? el('p', { class: 'hint' }, `${guard.window.startET} to ${guard.window.endET} ET`) : null,
+    el('div', { class: 'section-label sub' }, 'NQ against ES'),
     el('div', { class: 'watch-metrics' }, [
-      metric(`${b.bias || '—'}`, 'Bias', biasClass(b.bias)),
-      metric(fmtNumSafe(b.addProxy, 0), '$ADD proxy'),
-      metric(fmtNumSafe(b.voldProxyM, 0) + 'M', '$VOLD proxy'),
-      metric(fmtNumSafe(b.tickProxy, 0), '$TICK proxy'),
-      metric(b.confirming ? 'yes' : 'no', 'Confirming'),
+      metric(cap(b.nq), 'NQ', DIR[b.nq]),
+      metric(cap(b.es), 'ES', DIR[b.es]),
+      metric(b.dataSource === 'none' ? '—' : b.confirming ? 'Yes' : 'No', 'Agree'),
     ]),
-    el('p', { class: 'hint' }, b.note || ''),
+    el('p', { class: 'hint' }, b.dataSource === 'none' ? 'Waiting for the TradingView feed.' : `Since 6 PM ET. ${b.note || ''}`),
   ]));
 
   // ---- Macro read ----------------------------------------------------------
   const m = w.macro || {};
   const macroBlock = el('div', { class: 'watch-block' }, [
     el('div', { class: 'section-label' }, [
-      'Macro & mega-cap read ',
-      m.anyRealData ? el('span', { class: 'tag tag-real' }, 'REAL data present')
+      'Macro and mega-caps ',
+      m.anyRealData ? el('span', { class: 'tag tag-real' }, 'REAL')
                     : el('span', { class: 'tag tag-none' }, 'NO PRICE FEED'),
     ]),
     el('div', { class: 'watch-metrics' }, [
@@ -98,7 +91,7 @@ function render(w) {
       el('div', { class: 'watch-row' }, [
         el('span', { class: 'wr-sym' }, c.symbol),
         el('span', { class: `wr-move ${c.changePct > 0 ? 'bias-up' : c.changePct < 0 ? 'bias-down' : ''}` }, fmtPct(c.changePct)),
-        c.likelyMovesNq ? el('span', { class: 'tag tag-backtest' }, 'NQ-mover') : el('span', {}, ''),
+        c.likelyMovesNq ? el('span', { class: 'tag tag-none' }, 'Moves NQ') : el('span', {}, ''),
         sourcePill(c.source),
       ]));
     macroBlock.append(el('div', { class: 'watch-rows' }, rows));
@@ -127,10 +120,10 @@ function render(w) {
 
   // ---- Notable changes (what the loop just audited) ------------------------
   root.append(el('div', { class: 'watch-block' }, [
-    el('div', { class: 'section-label' }, 'Notable changes this tick'),
+    el('div', { class: 'section-label' }, 'Latest changes'),
     (w.notable || []).length
       ? el('ul', { class: 'watch-notable' }, w.notable.map((n) => el('li', {}, n)))
-      : el('p', { class: 'hint' }, 'No notable change on the latest tick — steady state.'),
+      : el('p', { class: 'hint' }, 'Nothing changed on the last check.'),
   ]));
 }
 
@@ -143,8 +136,9 @@ function noFeedLine(group, names) {
   ]);
 }
 
-// Small local formatters (keep this module self-contained).
-function fmtNumSafe(v, d = 2) { return v == null ? '—' : Number(v).toFixed(d); }
+// Small local formatters.
+const DIR = { up: 1, down: -1 };
+const cap = (v) => (v ? v[0].toUpperCase() + v.slice(1) : '—');
 function metric(val, label, colorBy) {
   const cls = colorBy == null || colorBy === '' ? '' :
     (colorBy === 'bias-up' || colorBy > 0) ? 'm-good' :

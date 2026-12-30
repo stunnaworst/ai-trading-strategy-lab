@@ -1,7 +1,7 @@
 // =============================================================================
 //  journal.js — DAILY TRADING JOURNAL (assembled from REAL data only).
 //
-//  Produces a trading-journal view of a single ET trading day: the thought
+//  Produces a trading-journal view of a single trading day (6:00 PM to 6:00 PM ET): the thought
 //  process (what the system observed, decided and acted on) and the performance
 //  (trades taken, wins/losses, running PnL, rule/guard events).
 //
@@ -16,7 +16,7 @@
 // =============================================================================
 import { state } from '../store/store.js';
 import { getAudit } from '../store/audit.js';
-import { easternIsoDate } from './marketClock.js';
+import { tradingDayKey } from './marketClock.js';
 import { evaluateRules } from '../risk/propRules.js';
 
 // Which audit categories map to which journal "chapter" of the day.
@@ -59,20 +59,20 @@ const timeET = (iso) =>
  * @returns {object} structured journal (also carries a `markdown` rendering)
  */
 export function buildDailyJournal(etDate) {
-  const day = etDate || easternIsoDate(new Date());
+  const day = etDate || tradingDayKey();
 
   // --- Real audit entries for this ET day ----------------------------------
-  const entries = getAudit(false).filter((e) => easternIsoDate(new Date(e.ts)) === day);
+  const entries = getAudit(false).filter((e) => tradingDayKey(new Date(e.ts)) === day);
 
   // --- Real demo trades touching this ET day -------------------------------
   const openedToday = state.positions.filter(
-    (p) => p.openedAt && easternIsoDate(new Date(p.openedAt)) === day,
+    (p) => p.openedAt && tradingDayKey(new Date(p.openedAt)) === day,
   );
   const closedToday = state.positions.filter(
-    (p) => p.status === 'closed' && p.closedAt && easternIsoDate(new Date(p.closedAt)) === day,
+    (p) => p.status === 'closed' && p.closedAt && tradingDayKey(new Date(p.closedAt)) === day,
   );
   const stillOpen = state.positions.filter(
-    (p) => p.status === 'open' && p.openedAt && easternIsoDate(new Date(p.openedAt)) === day,
+    (p) => p.status === 'open' && p.openedAt && tradingDayKey(new Date(p.openedAt)) === day,
   );
 
   // --- Performance (from real closed trades) -------------------------------
@@ -146,7 +146,7 @@ export function buildDailyJournal(etDate) {
   const journal = {
     ok: true,
     mode: 'demo',
-    disclaimer: 'All trades are DEMO / simulated (Phase 1 — no real orders). This journal is assembled '
+    disclaimer: 'All trades are demo trades. This journal is assembled '
       + 'verbatim from the system’s own append-only audit log and demo trade book; no commentary is invented.',
     summary,
     trades,
@@ -157,7 +157,7 @@ export function buildDailyJournal(etDate) {
       equity: rules.equity,
       dailyLossLimit: rules.dailyLossLimit,
       lossStop: rules.lossStop,
-      frequencyGuards: rules.frequencyGuards,
+      profitTarget: rules.profitTarget,
       trailingDrawdown: rules.trailingDrawdown,
     } : null,
   };

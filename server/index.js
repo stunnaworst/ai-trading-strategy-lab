@@ -1,9 +1,9 @@
 // =============================================================================
 //  index.js — Express application entry point.
 //
-//  Phase 1 (Demo Mode): serves the static frontend from /public and the JSON
-//  API from /api. No API keys required. Binds 127.0.0.1 by default (nginx
-//  reverse-proxies it in deployment).
+//  Demo only: serves the page from /public and the JSON API from /api. Prices
+//  come from the owner's TradingView alert (POST /api/tradingview/webhook).
+//  Every other write needs the admin sign-in. Binds 127.0.0.1 (nginx in front).
 // =============================================================================
 import express from 'express';
 import fs from 'node:fs';
@@ -12,15 +12,21 @@ import { apiRouter } from './routes/index.js';
 import { audit } from './store/audit.js';
 import { startWatchLoop } from './services/watchLoop.js';
 import { startIngestionEngine } from './services/ingestionEngine.js';
-import { ensureSeedAccounts } from './services/accounts.js';
+import { ensureDemoAccount } from './services/accounts.js';
+import { guardWrites } from './services/admin.js';
+import { onBars } from './services/tradingview.js';
+import { handleBars, housekeeping } from './services/demoTrading.js';
+import { resetPractice } from './risk/propRules.js';
 import { allEdges } from './services/relationshipGraph.js';
-import { seedRelationshipEdges } from './store/db.js';
+import { seedRelationshipEdges, getMeta, setMeta } from './store/db.js';
 
 // Ensure runtime data directories exist.
 for (const dir of [CACHE_DIR, UPLOAD_DIR]) fs.mkdirSync(dir, { recursive: true });
 
 const app = express();
 app.disable('x-powered-by');
+// TradingView may send JSON as plain text, so its route reads the raw body.
+app.use('/api/tradingview/webhook', express.text({ type: () => true, limit: '64kb' }));
 app.use(express.json({ limit: '1mb' }));
 
 // Lightweight request log to the audit trail for key actions is handled in
@@ -30,7 +36,7 @@ if (config.env === 'development') {
 }
 
 // API first.
-app.use('/api', apiRouter);
+app.use('/api', guardWrites, apiRouter); // visitors can read; only the admin can change things
 
 // Static frontend (no-cache HTML handled by nginx in prod; fine locally).
 app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));
@@ -43,18 +49,26 @@ app.get('*', (req, res, next) => {
 
 // Central error handler.
 app.use((err, _req, res, _next) => {
-  console.error('Server error:', err);
-  res.status(500).json({ error: err.message || 'Internal server error' });
+  const status = err.status || 500;
+  if (status >= 500) console.error('Server error:', err);
+  res.status(status).json({ error: status >= 500 ? 'Something went wrong on the server.' : err.message });
 });
 
+// Get the demo account ready before any bar can arrive.
+ensureDemoAccount();
+if (getMeta('practiceVersion') !== '2') { // once: start clean on TradingView prices
+  resetPractice(config.risk.accountEquity, { actor: 'system', force: true });
+  setMeta('practiceVersion', '2');
+}
+onBars(handleBars);
+setInterval(() => {
+  try { housekeeping(); } catch (e) { console.error('Housekeeping failed:', e.message); }
+}, 20_000);
+
 app.listen(config.port, config.host, () => {
-  audit('system', `Server started on http://${config.host}:${config.port} (Phase 1 / DEMO)`);
-  console.log(`\n  AI Trading Strategy Lab — Phase 1 (DEMO)`);
+  audit('system', `Server started on http://${config.host}:${config.port} (DEMO)`);
+  console.log(`\n  AI Trading Strategy Lab (DEMO)`);
   console.log(`  Listening on http://${config.host}:${config.port}\n`);
-  // Seed the account / prop-challenge profiles on first boot (D9). Idempotent:
-  // runs only when the accounts table is empty. Must run after store hydration
-  // so nextId() is available.
-  try { ensureSeedAccounts(); } catch (e) { console.error('Account seed failed:', e.message); }
   // Seed the cross-input relationship edges (ILLUSTRATIVE priors) into SQLite.
   // IDEMPOTENT: upserts on (from,to,direction), safe to run every boot.
   try {

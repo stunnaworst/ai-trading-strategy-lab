@@ -19,7 +19,7 @@ export function run(ctx) {
   const ret20 = closes.length > 20 ? (last / closes[closes.length - 21] - 1) * 100 : null;
   const avgVol = vols.reduce((a, b) => a + b, 0) / vols.length;
   const recentVol = vols.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, vols.length);
-  const dailyVolPct =
+  const barVolPct =
     Math.sqrt(rets.slice(1).reduce((a, r) => a + r * r, 0) / (rets.length - 1)) * 100;
 
   const outputs = {
@@ -27,18 +27,18 @@ export function run(ctx) {
     lastPrice: +last.toFixed(2),
     periodReturnPct: +totalChangePct.toFixed(2),
     return20Pct: ret20 == null ? null : +ret20.toFixed(2),
-    dailyVolatilityPct: +dailyVolPct.toFixed(2),
+    barVolatilityPct: +barVolPct.toFixed(3),
     avgVolume: Math.round(avgVol),
     recentVolumeVsAvg: +(recentVol / avgVol).toFixed(2),
     dataSource: data.dataSource,
   };
 
-  const trendWord = totalChangePct > 5 ? 'up' : totalChangePct < -5 ? 'down' : 'sideways';
+  const trendWord = ret20 > 0 ? 'higher' : ret20 < 0 ? 'lower' : 'flat';
   const reasoning =
-    `Over ${bars.length} ${ctx.timeframe} bars, ${ctx.symbol} moved ${totalChangePct.toFixed(1)}% ` +
-    `(${trendWord}-trending overall), with ~${dailyVolPct.toFixed(2)}% per-bar volatility. ` +
+    `Over ${bars.length} ${ctx.timeframe} bars, ${ctx.symbol} moved ${totalChangePct.toFixed(2)}% ` +
+    `and is ${trendWord} than 20 bars ago, with about ${barVolPct.toFixed(3)}% movement per bar. ` +
     `Recent volume is ${(recentVol / avgVol).toFixed(2)}× its average. ` +
-    `Data source: ${data.dataSource.toUpperCase()}${data.dataSource === 'synthetic' ? ' (SYNTHETIC — clearly labelled)' : ''}.`;
+    `Prices: TradingView (${data.feedState}).`;
 
   return {
     ...meta,

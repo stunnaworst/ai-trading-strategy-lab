@@ -1,282 +1,202 @@
 // =============================================================================
-//  demoTrading.js — DEMO live execution & monitoring (clearly simulated).
+//  demoTrading.js — DEMO orders filled on TradingView prices.
 //
-//  After a strategy passes the Approval Gate, deployStrategy() opens a DEMO
-//  position using the REAL server-side risk engine (ATR sizing + stops). The
-//  "live" feed is a transparent simulated price walk; tick() marks positions
-//  to market and closes them when a stop/take-profit is hit. Everything is
-//  labelled DEMO and flows through the same risk controls as real trading would.
+//  Life of a trade:
+//   1. The admin approves a strategy. Every check runs and a PENDING order is made.
+//   2. It fills at the close of the first 1-minute bar received AFTER approval,
+//      plus one tick of slippage. It never uses a price from before the approval.
+//   3. Each later bar is checked against the stop and target. If one bar touches
+//      both, the STOP is assumed to have come first. If price gaps past the stop,
+//      the exit is the worse, gapped price.
+//   4. The rules in propRules.js run after every bar and can close it earlier.
+//
+//  Long only for now. Commissions and exchange fees are not modelled.
 // =============================================================================
 import { config } from '../config.js';
-import { state, nextId, persistDeployment } from '../store/store.js';
+import { state, nextId, persistDeployment, persistPosition } from '../store/store.js';
 import { audit } from '../store/audit.js';
-import {
-  openDemoPosition, closeDemoPosition, markToMarket, canTrade, enforceDailyLossLimit,
-} from '../risk/riskManager.js';
-import { preTradeCheck, enforceRealtime, enforceFlatten, holdOk } from '../risk/propRules.js';
+import { roundToTick } from './contracts.js';
+import { closeDemoPosition, recordOpen, openPositions, pnlAt, canTrade, sizePosition } from '../risk/riskManager.js';
+import { preTradeCheck, riskBudget, contractRoom, enforceRealtime, enforceFlatten, rollSession, resetPractice } from '../risk/propRules.js';
 import { evaluateNewsGuard } from './newsGuard.js';
+import { feedStatus, lastBar } from './tradingview.js';
+import { getOHLCV } from './dataService.js';
+import { atr } from './indicators.js';
+import { STRATEGIES } from './strategies.js';
+import { getActiveAccount, activateAccount } from './accounts.js';
 
-// Deterministic-ish price walk per symbol (seeded by a counter for visible motion).
-const lastPrices = new Map(); // symbol -> price
-let tickSeq = 0;
+const PENDING_TTL_MS = 5 * 60_000; // an order that cannot fill within 5 minutes is cancelled
+let pending = [];
+export const listPending = () => pending.map((o) => ({
+  id: o.deploymentId, symbol: o.symbol, strategyName: o.strategyName, qty: o.sizing.qty, approvedAt: o.approvedAt,
+}));
 
-// ---------------------------------------------------------------------------
-//  SYNTHETIC-data entry rule (owner-specified, replaces the old hard block).
-//
-//  When the sizing OHLCV is SYNTHETIC we no longer refuse outright. Instead we
-//  compare three directional reads that the pipeline already produced and decide
-//  honestly whether to open:
-//    (a) analysisDirection  — the PRICE/technical bias from the synthetic
-//                             analysis (regime trend + MACD).
-//    (b) newsDirection      — the NEWS/sentiment bias (sentiment agent + macro
-//                             risk tilt).
-//    (c) confluenceConfirmation — whether the chart-confluence agent confirms a
-//                             tradeable setup (7-point checklist, tier >= half).
-//  NOTE: demo positions are long-only in Phase 1, so a confirmed setup confirms
-//  the LONG (bullish) side; shorting is not supported yet.
-// ---------------------------------------------------------------------------
-
-/** (a) Technical/price direction implied by the (synthetic) analysis. */
-function analysisDirection(run) {
-  const regime = run.regime || {};
-  const ind = run.indicators || {};
-  if (regime.trending && regime.trendDirection === 'up') return 'bullish';
-  if (regime.trending && regime.trendDirection === 'down') return 'bearish';
-  // Fall back to MACD vs its signal line when the regime isn't decisive.
-  if (ind.macd != null && ind.macdSignal != null) {
-    if (ind.macd > ind.macdSignal) return 'bullish';
-    if (ind.macd < ind.macdSignal) return 'bearish';
-  }
-  return 'neutral';
-}
-
-/** (b) News/sentiment direction from the sentiment agent (+ macro risk tilt). */
-function newsDirection(run) {
-  const label = String(run.sentiment?.label || '').toLowerCase();
-  if (label.includes('bull')) return 'bullish';
-  if (label.includes('bear')) return 'bearish';
-  const tilt = String(run.macro?.riskTilt || '').toLowerCase();
-  if (tilt === 'risk-on') return 'bullish';
-  if (tilt === 'risk-off') return 'bearish';
-  return 'neutral'; // neutral / unknown
-}
-
-/** (c) Chart-confluence confirmation for the selected strategy. */
-function confluenceConfirmation(run, strat) {
-  const conf = strat.confluence || run.confluenceById?.[strat.id] || null;
-  if (!conf) return { confirms: false, direction: 'neutral', score: null, tier: 'none' };
-  // tier 'none' (0-2) = no-trade; 'half'/'full' (>=3) confirms the setup.
-  const confirms = conf.tier === 'full' || conf.tier === 'half';
-  // Long-only demo: a confirmed setup confirms the LONG (bullish) side.
-  return { confirms, direction: confirms ? 'bullish' : 'neutral', score: conf.score, tier: conf.tier };
+// A restart forgets pending orders, so mark their records cancelled.
+for (const d of state.deployments) {
+  if (d.status === 'pending') { d.status = 'cancelled'; persistDeployment(d); }
 }
 
 /**
- * Decide whether a NEW demo entry may open when the sizing data is SYNTHETIC.
- * @returns {{ allow:boolean, reason:string, synthDir:string, newsDir:string,
- *             confluence:object, dataSource:'synthetic' }}
+ * Everything the Approval Gate shows, worked out fresh from the newest bars.
+ * `blocks` lists every reason the trade cannot go ahead (empty = allowed).
  */
-export function evaluateSyntheticEntry(run, strat) {
-  const synthDir = analysisDirection(run);
-  const newsDir = newsDirection(run);
-  const conf = confluenceConfirmation(run, strat);
-  const base = { synthDir, newsDir, confluence: conf, dataSource: 'synthetic' };
-  const confLabel = `${conf.score ?? 'n/a'}/7 (${conf.tier})`;
-
-  // News neutral/unknown → require chart confluence before opening on synthetic.
-  if (newsDir === 'neutral') {
-    if (conf.confirms) {
-      return { allow: true, ...base,
-        reason: `news direction neutral/unknown, but chart confluence confirms ${confLabel} — opening in the confluence direction (${conf.direction}).` };
-    }
-    return { allow: false, ...base,
-      reason: `news direction neutral/unknown and chart confluence does NOT confirm ${confLabel} — awaiting chart confluence, no entry.` };
-  }
-
-  // Synthetic analysis AGREES with news → allow.
-  if (synthDir !== 'neutral' && synthDir === newsDir) {
-    return { allow: true, ...base,
-      reason: `synthetic analysis direction (${synthDir}) aligns with news direction (${newsDir}) — synthetic aligns with news; entry allowed.` };
-  }
-
-  // Synthetic analysis and news OPPOSE → wait for chart confluence.
-  const opposes = (synthDir === 'bullish' && newsDir === 'bearish')
-    || (synthDir === 'bearish' && newsDir === 'bullish');
-  if (opposes) {
-    if (conf.confirms) {
-      return { allow: true, ...base,
-        reason: `synthetic (${synthDir}) vs news (${newsDir}) disagree, but chart confluence confirms ${confLabel} — following the confluence direction (${conf.direction}).` };
-    }
-    return { allow: false, ...base,
-      reason: `synthetic vs news disagree (${synthDir} vs ${newsDir}), awaiting chart confluence ${confLabel} — not confirmed, no entry.` };
-  }
-
-  // Remaining case: synthDir neutral while news is directional → require confluence.
-  if (conf.confirms) {
-    return { allow: true, ...base,
-      reason: `synthetic analysis direction neutral while news is ${newsDir}; chart confluence confirms ${confLabel} — opening in the confluence direction.` };
-  }
-  return { allow: false, ...base,
-    reason: `synthetic analysis direction neutral and no confluence confirmation ${confLabel} — awaiting chart confluence, no entry.` };
-}
-
-/**
- * Deploy an APPROVED strategy to DEMO. The route layer enforces that approval
- * happened and logs it; here we create the deployment + open the demo position.
- */
-export function deployStrategy({ strategyId, approvedBy = 'user' }) {
+export async function buildTicket(strategyId, now = Date.now()) {
   const run = state.lastRun;
-  if (!run) return { ok: false, error: 'No pipeline run available. Run the pipeline first.' };
-  const strat = run.strategies.find((s) => s.id === strategyId);
-  if (!strat) return { ok: false, error: `Strategy "${strategyId}" not found in the latest run.` };
+  const strat = run?.strategies.find((s) => s.id === strategyId);
+  if (!strat) return null;
+  const { symbol, timeframe } = run;
+  rollSession(new Date(now));
+  const blocks = [];
+  const add = (cond, msg) => { if (cond) blocks.push(msg); };
 
-  // --- HARD GATE 1: news guard (skill Step 1) -----------------------------
-  // Step 1 is a gate: if it blocks, NO new demo entry is opened, whatever the
-  // analysis says. Basis is ILLUSTRATIVE/APPROXIMATE (not a real red-folder feed).
-  const newsGuard = evaluateNewsGuard();
-  if (newsGuard.blockNewEntries) {
-    audit('news-guard',
-      `REFUSED to open DEMO position on ${run.symbol}: inside the news-guard no-trade window. ${newsGuard.reason}`,
-      { symbol: run.symbol, strategyId, window: newsGuard.window, basis: newsGuard.basis }, approvedBy);
-    return {
-      ok: false,
-      blockedBy: 'news-guard',
-      newsGuard,
-      error: `News guard: no new demo entries inside the no-trade window (${newsGuard.window ? `${newsGuard.window.startET}–${newsGuard.window.endET}` : 'fail-closed'}). Basis: ILLUSTRATIVE/APPROXIMATE calendar.`,
-    };
-  }
+  const feed = feedStatus(symbol, now);
+  add(!feed.usable, `Price feed: ${feed.note}`);
+  const engine = canTrade();
+  add(!engine.ok, engine.reason);
+  const news = evaluateNewsGuard(new Date(now));
+  add(news.blockNewEntries, `News window${news.window ? ` ${news.window.startET} to ${news.window.endET}` : ''}: no new trades. Calendar: ${news.calendarSource}.`);
+  const rules = preTradeCheck({ side: 'long', symbol, now: new Date(now) });
+  for (const b of rules.blocks) add(!blocks.includes(b), b);
+  add(pending.length > 0, 'An approved order is still waiting to fill.');
+  add(now - Date.parse(run.finishedAt) > config.risk.maxRunAgeMs, 'This analysis is over 30 minutes old. Run it again.');
 
-  // --- GATE 2: SYNTHETIC sizing data — CONDITIONAL rule (owner-specified) ----
-  // We no longer HARD-refuse every synthetic-data entry. When the sizing OHLCV is
-  // synthetic we decide by comparing the synthetic ANALYSIS direction with the
-  // NEWS direction, falling back to CHART CONFLUENCE (see evaluateSyntheticEntry):
-  //   • synthetic agrees with news  → allow (labelled SYNTHETIC: "aligns with news")
-  //   • synthetic vs news disagree  → wait for confluence; allow only if the
-  //                                   confluence agent confirms, then follow it
-  //   • news neutral/unknown        → require confluence before opening
-  // Labelled synthetic data stays allowed in charts/breadth/backtest; this rule
-  // only governs OPENING A NEW DEMO POSITION. The red-folder news-window gate
-  // above still applies unchanged.
-  if (run.dataSource === 'synthetic') {
-    const syn = evaluateSyntheticEntry(run, strat);
-    audit('news-guard',
-      `${syn.allow ? 'ALLOWED' : 'REFUSED'} DEMO entry on ${run.symbol} [SYNTHETIC sizing data]: ${syn.reason}`,
-      { symbol: run.symbol, strategyId, dataSource: 'synthetic', synthDir: syn.synthDir, newsDir: syn.newsDir, confluence: syn.confluence }, approvedBy);
-    if (!syn.allow) {
-      return {
-        ok: false,
-        blockedBy: 'synthetic-data',
-        dataSource: 'synthetic',
-        syntheticDecision: syn,
-        error: `Refused [SYNTHETIC data]: ${syn.reason}`,
-      };
+  // Re-check the signal and the stop distance on the newest finished bars.
+  const { bars } = await getOHLCV(symbol, timeframe);
+  const long = bars.length > 0 && STRATEGIES[strategyId].signals(bars, strat.params).at(-1) === 1;
+  add(!long, 'This strategy is not signalling a long right now.');
+  const atrValue = bars.length ? atr(bars, 14).at(-1) : null;
+  const tier = strat.confluence?.tier || 'none';
+  add(tier === 'none', `Confluence is ${strat.confluence?.score ?? 0}/7, below the 3 needed to trade.`);
+
+  const budget = riskBudget();
+  const price = lastBar(symbol)?.close;
+  let sizing = null;
+  if (price && atrValue) {
+    sizing = sizePosition({ symbol, entryPrice: price, atrValue, allowedRisk: budget.allowedRisk, tier, maxContracts: contractRoom(symbol) });
+    if (sizing.qty === 0 && tier !== 'none') {
+      const micro = { NQ: 'MNQ', ES: 'MES' }[symbol];
+      add(true, sizing.byRisk === 0
+        ? `One ${symbol} contract would risk $${sizing.riskPerContract}, more than the $${sizing.riskBudget} allowed.${micro ? ` Use ${micro} instead.` : ''}`
+        : 'The contract limit is already used up.');
     }
-    // Allowed → fall through and open the position (clearly SYNTHETIC-labelled on
-    // the deployment record below).
+  } else add(true, 'Not enough bars to work out a stop.');
+
+  return {
+    strat, run, feed, news, rules, budget, sizing, signalLong: long,
+    specCheck: feed.spec ? { ok: feed.spec.match, pointValue: feed.spec.pv, tickSize: feed.spec.tick } : null,
+    blocks, warnings: [...rules.warnings, ...(feed.state === 'delayed' ? [`${feed.note} The fill will use that delayed price.`] : [])],
+  };
+}
+
+/** Approve a strategy: run every check again, then queue the order. */
+export async function approve({ strategyId, approvedBy = 'admin' }) {
+  const t = await buildTicket(strategyId);
+  if (!t) return { ok: false, error: 'Run the analysis first.' };
+  if (t.blocks.length) {
+    audit('order', `DEMO order blocked on ${t.run.symbol}: ${t.blocks[0]}`, { strategyId, blocks: t.blocks }, 'risk');
+    return { ok: false, error: t.blocks[0], blocks: t.blocks };
   }
-
-  const gate = canTrade();
-  if (!gate.ok) return { ok: false, error: `Risk engine blocked deployment: ${gate.reason}` };
-
-  // Prop-rule pre-trade check (no-hedging + halted/soft/hard breach guard).
-  const pre = preTradeCheck({ side: 'long', symbol: run.symbol });
-  if (!pre.ok) return { ok: false, error: `Prop rules blocked deployment: ${pre.blocks.join(' ')}` };
-
-  const entryPrice = run.indicators?.price;
-  const atrValue = run.indicators?.atr14;
-  if (!entryPrice || !atrValue) return { ok: false, error: 'Missing price/ATR from the latest run.' };
-
+  // The checks above awaited, so make sure nothing changed in the meantime.
+  if (pending.length || !canTrade().ok) return { ok: false, error: 'Another order or a stop came in first. Check again.' };
+  const { run, strat, sizing } = t;
   const deployment = {
-    id: nextId('dep'),
-    strategyId,
-    strategyName: strat.name,
-    symbol: run.symbol,
-    dataSource: run.dataSource,
-    approvedBy,
-    approvedAt: new Date().toISOString(),
-    status: 'live-demo',
+    id: nextId('dep'), strategyId, strategyName: strat.name, symbol: run.symbol, dataSource: 'tradingview',
+    approvedBy, approvedAt: new Date().toISOString(), status: 'pending',
   };
   state.deployments.push(deployment);
-  persistDeployment(deployment); // durable: survives restart
-  lastPrices.set(run.symbol, entryPrice);
-
-  const opened = openDemoPosition({
-    deploymentId: deployment.id,
-    symbol: run.symbol,
-    entryPrice,
-    atrValue,
-    strategyName: strat.name,
-  });
-  if (!opened.ok) {
-    deployment.status = 'blocked';
-    persistDeployment(deployment); // durable: reflect blocked status
-    return { ok: false, error: opened.error, deployment };
-  }
-
-  audit('deploy', `Strategy "${strat.name}" deployed to DEMO on ${run.symbol}`, { deploymentId: deployment.id }, approvedBy);
-  return { ok: true, deployment, position: opened.position };
+  persistDeployment(deployment);
+  pending.push({ deploymentId: deployment.id, deployment, symbol: run.symbol, strategyName: strat.name, sizing, approvedAt: deployment.approvedAt });
+  audit('deploy', `"${strat.name}" approved: ${sizing.qty} ${run.symbol} will fill on the next TradingView bar.`, { deploymentId: deployment.id }, approvedBy);
+  return { ok: true, deployment, sizing };
 }
 
-/**
- * Advance the simulated DEMO feed one step: move prices, mark to market, and
- * close any position whose stop or take-profit is touched.
- */
-export function tick() {
-  tickSeq++;
-  const open = state.positions.filter((p) => p.status === 'open');
-  const priceMap = {};
+function finish(order, status, note) {
+  pending = pending.filter((o) => o !== order);
+  order.deployment.status = status;
+  persistDeployment(order.deployment);
+  if (note) audit('order', `DEMO order for ${order.qty ?? order.sizing.qty} ${order.symbol} ${status}: ${note}`, { deploymentId: order.deploymentId }, 'risk');
+}
 
-  for (const p of open) {
-    let px = lastPrices.get(p.symbol) ?? p.entry;
-    // Small random walk with slight upward drift so demo trades resolve visibly.
-    const shock = Math.sin(tickSeq / 3 + p.symbol.length) * 0.004 + (Math.random() - 0.48) * 0.012;
-    px = Math.max(0.01, px * (1 + shock));
-    lastPrices.set(p.symbol, px);
-    priceMap[p.symbol] = px;
-  }
+/** Drop pending orders (kill switch, account change). */
+export function cancelPending(why) {
+  const n = pending.length;
+  for (const o of [...pending]) finish(o, 'cancelled', why);
+  return n;
+}
 
-  markToMarket(priceMap);
+function tryFill(order, bar, now) {
+  // The market may have changed since approval, so the rules are checked again.
+  const gate = canTrade();
+  const news = evaluateNewsGuard(new Date(now));
+  const rules = preTradeCheck({ side: 'long', symbol: order.symbol, now: new Date(now), ignoreCooldown: true });
+  const feed = feedStatus(order.symbol, now);
+  const { sizing } = order;
+  const why = !feed.usable ? feed.note : !gate.ok ? gate.reason
+    : news.blockNewEntries ? 'a news window opened'
+      : rules.blocks[0]
+        || (sizing.riskAmount > riskBudget().allowedRisk + 0.01 ? 'the risk left no longer covers it' : null)
+        || (sizing.qty > contractRoom(order.symbol) ? 'the contract limit is used up' : null);
+  if (why) return finish(order, 'cancelled', why);
+  recordOpen({ order, fillPrice: roundToTick(bar.close + sizing.slippage, sizing.tickSize), barTime: bar.t, delayed: feed.state === 'delayed' });
+  finish(order, 'live-demo');
+}
 
-  // Close on stop / take-profit — but only after the MINIMUM HOLD has elapsed.
-  // A discretionary stop/TP exit is deferred until the position is at least
-  // config.risk.minHoldSeconds old (holdOk). Compliance/safety flattens
-  // (deadline, same-trading-day, trailing-DD breach) run below and OVERRIDE this
-  // age gate, so a safety flatten is never blocked by the minimum hold.
-  for (const p of open) {
-    const px = priceMap[p.symbol];
-    if (px == null) continue;
-    const wantsExit = px <= p.stop || px >= p.takeProfit;
-    if (wantsExit && !holdOk(p)) {
-      // Youngest discretionary exit is deferred; log once per position to avoid
-      // per-tick spam, then skip until the minimum hold is satisfied.
-      if (!p.minHoldDeferred) {
-        p.minHoldDeferred = true;
-        audit('demoTrading',
-          `Minimum-hold: deferring ${p.symbol} ${px <= p.stop ? 'stop-loss' : 'take-profit'} exit until the trade is ≥ ${config.risk.minHoldSeconds ?? 11}s old.`,
-          { positionId: p.id, symbol: p.symbol }, 'demoTrading');
+/** Exit price and reason if this bar takes the position out, else null. */
+export function exitOnBar(pos, bar, slippage) {
+  if (bar.low <= pos.stop) return { price: Math.min(pos.stop, bar.open) - slippage, reason: 'stop-loss' };
+  if (bar.high >= pos.takeProfit) return { price: pos.takeProfit, reason: 'take-profit' };
+  return null;
+}
+
+/** New bars arrived from TradingView: the only thing that moves the demo. */
+export function handleBars(changed, now = Date.now()) {
+  rollSession(new Date(now));
+
+  // 1. Existing positions: walk the new bars in time order across contracts, so
+  //    limits are applied in the order things happened.
+  const steps = Object.entries(changed).flatMap(([symbol, bars]) => bars.map((bar) => ({ symbol, bar }))).sort((a, b) => a.bar.t - b.bar.t);
+  const newestT = Object.fromEntries(Object.keys(changed).map((s) => [s, lastBar(s)?.t]));
+  for (const { symbol, bar } of steps) {
+    let touched = false;
+    for (const p of openPositions().filter((x) => x.symbol === symbol && bar.t > x.fillBarT)) {
+      const slip = config.risk.slippageTicks * 0.25; // all four contracts tick at 0.25
+      const exit = exitOnBar(p, bar, slip);
+      if (exit) closeDemoPosition(p.id, roundToTick(exit.price, 0.25), exit.reason);
+      else if (bar.t === newestT[symbol] || bar.t > (p.markT || 0)) {
+        Object.assign(p, { lastPrice: bar.close, markT: bar.t, unrealizedPnl: +pnlAt(p, bar.close).toFixed(2) });
+        persistPosition(p);
       }
-      continue;
+      touched = true;
     }
-    if (px <= p.stop) closeDemoPosition(p.id, p.stop, 'stop-loss');
-    else if (px >= p.takeProfit) closeDemoPosition(p.id, p.takeProfit, 'take-profit');
+    if (touched) enforceRealtime();
   }
 
-  // SAME-TRADING-DAY rule — force-flatten any position still open from a prior
-  // ET trading day. Enforced here too (not only in the watch loop) so the rule
-  // still holds even when the watch loop is paused. session=null is safe: the
-  // same-trading-day trigger runs before the deadline trigger's session guard.
-  try { enforceFlatten(null); } catch { /* never let enforcement crash the tick */ }
+  housekeeping(now);
 
-  enforceDailyLossLimit();
-  // Prop-rule real-time enforcement: trailing-DD HARD breach + daily-loss SOFT
-  // breach, evaluated against net-liq (incl. unrealized) after mark-to-market.
-  enforceRealtime();
-  return {
-    positions: state.positions.slice(-20),
-    prices: Object.fromEntries(Object.entries(priceMap).map(([k, v]) => [k, +v.toFixed(2)])),
-  };
+  // 2. Pending orders fill on the newest bar, only when that bar is new.
+  for (const o of [...pending]) {
+    const newest = lastBar(o.symbol);
+    if (changed[o.symbol]?.some((b) => b.t === newest.t)) tryFill(o, newest, now);
+  }
 }
 
-export function listDeployments() {
-  return state.deployments;
+/** Time-based rules. Also runs on a timer, so they work when no bars arrive. */
+export function housekeeping(now = Date.now()) {
+  rollSession(new Date(now));
+  let news = null;
+  try { news = evaluateNewsGuard(new Date(now)); } catch { /* the entry gate still blocks */ }
+  enforceFlatten({ newsGuard: news, now: new Date(now) });
+  enforceRealtime();
+  for (const o of [...pending]) {
+    if (now - Date.parse(o.approvedAt) > PENDING_TTL_MS) finish(o, 'cancelled', 'no TradingView price arrived within 5 minutes.');
+  }
+}
+
+/** Make an account's rules the ones the demo follows, at that account's size. */
+export function useAccountOnDemo(id) {
+  if (openPositions().length || pending.length) throw new Error('Close the open demo trade first.');
+  const before = getActiveAccount();
+  const account = activateAccount(id);
+  try { resetPractice(account.accountSize); } catch (e) { activateAccount(before.id); throw e; }
+  return account;
 }

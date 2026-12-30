@@ -1,78 +1,58 @@
 // =============================================================================
-//  main.js (frontend entry) — Wires the UI together: loads the universe, runs
-//  the pipeline (with live SSE), and renders every dashboard panel from the
+//  main.js (frontend entry) — Wires the UI together: signs the admin in, runs
+//  an analysis (with live progress), and renders every dashboard panel from the
 //  result. Pure vanilla ES modules, no build step.
 // =============================================================================
-import { api, $, el, toast } from './api.js';
-import { renderPipelineSkeleton, streamPipeline } from './pipeline.js';
-import { renderAgents, renderVotes, renderHowDecided } from './agents.js?v=1';
-import { renderStrategies } from './strategies.js?v=1';
-import { renderPriceChart, initEquityChart } from './charts.js?v=1';
-import { renderResearchMap } from './researchMap.js?v=1';
-import {
-  refreshPositions, wireRiskButtons, wireGate, openGate, startTickLoop,
-} from './trading.js?v=1';
-import { refreshAudit, wireAudit } from './audit.js';
-import { renderModes } from './modes.js?v=1';
-import { startClock } from './clock.js';
-import { startWatchPanel } from './watch.js?v=4';  // ?v bumped when watch.js changes (cache-bust)
-import { startAgentEcosystemPanel } from './agentEcosystem.js?v=2';  // live agent coordination fabric
-import { renderAccounts } from './accounts.js?v=5';  // ?v bumped when accounts.js changes (cache-bust)
-import { renderDailyJournal, wireJournal } from './journal.js?v=1';  // daily trading journal panel
-
-let currentResult = null;
-
-// ---- Data source badge -----------------------------------------------------
-function setDataBadge(source, note) {
-  const badge = $('#data-badge');
-  const map = {
-    historical_csv: ['tag tag-real', 'REAL (your uploaded CSV)'],
-    synthetic: ['tag tag-synthetic', 'SYNTHETIC (no price feed)'],
-  };
-  const [cls, label] = map[source] || ['badge badge-neutral', '—'];
-  badge.className = cls;
-  badge.textContent = label;
-  badge.title = note || '';
-}
+import { api, $, el, toast } from './api.js?v=2';
+import { loadAdmin, wireAdmin, isAdmin } from './admin.js?v=1';
+import { startMarketPanel, refreshFeed } from './market.js?v=1';
+import { renderPipelineSkeleton, streamPipeline } from './pipeline.js?v=2';
+import { renderAgents, renderVotes, renderHowDecided } from './agents.js?v=2';
+import { renderStrategies } from './strategies.js?v=2';
+import { renderPriceChart } from './charts.js?v=2';
+import { renderResearchMap } from './researchMap.js?v=2';
+import { refreshPositions, wireRiskButtons, wireGate, openGate } from './trading.js?v=2';
+import { refreshAudit, wireAudit } from './audit.js?v=2';
+import { renderModes } from './modes.js?v=2';
+import { startClock } from './clock.js?v=2';
+import { startWatchPanel } from './watch.js?v=5';
+import { startAgentEcosystemPanel } from './agentEcosystem.js?v=3';
+import { renderAccounts } from './accounts.js?v=6';
+import { renderDailyJournal, wireJournal } from './journal.js?v=2';
+// ?v= is bumped on every import whose file changed, so browsers fetch the new one.
 
 // ---- Render a completed run ------------------------------------------------
 function renderResult(result) {
-  currentResult = result;
   document.body.classList.add('has-run'); // reveals the result panels (must precede chart sizing)
-  setDataBadge(result.dataSource, result.dataNote);
+  $('#run-label').textContent = `${result.symbol}, ${result.timeframe}, finished ${new Date(result.finishedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} ET`;
   renderPriceChart(result);
-  initEquityChart(result);
-  renderStrategies(result.strategies, (sid) => openGate(sid));
+  renderStrategies(result.strategies, openGate);
   renderAgents(result.agents);
   renderVotes(result.votes, result.consensus);
   renderHowDecided(result);
   renderResearchMap(result.researchMap);
   refreshPositions();
   refreshAudit();
-  toast(`Pipeline complete — ${result.strategies.length} strategies, consensus ${result.consensus.score}%.`, 'good');
 }
 
-// ---- Run the pipeline ------------------------------------------------------
-async function runPipeline() {
-  const symbol = $('#symbol').value;
-  const timeframe = $('#timeframe').value;
-  const btn = $('#run-btn');
-  btn.disabled = true;
-  btn.textContent = 'Running';
+// ---- Run the analysis (admin) ----------------------------------------------
+async function runAnalysis() {
+  const btn = $('#run-btn'), note = $('#run-note');
+  const finish = (message, kind) => {
+    btn.disabled = false; btn.textContent = 'Run analysis';
+    note.textContent = kind === 'bad' ? message : '';
+    toast(message, kind);
+  };
+  btn.disabled = true; btn.textContent = 'Running'; note.textContent = '';
   renderPipelineSkeleton();
   try {
-    const { runId } = await api.runPipeline(symbol, timeframe);
+    const { runId } = await api.runPipeline($('#symbol').value, $('#timeframe').value);
     streamPipeline(runId, (result) => {
       renderResult(result);
-      btn.disabled = false;
-      btn.textContent = 'Run pipeline';
-      refreshAudit();
-    });
-  } catch (e) {
-    toast(`Failed to start pipeline: ${e.message}`, 'bad');
-    btn.disabled = false;
-    btn.textContent = 'Run pipeline';
-  }
+      const ready = result.strategies.filter((s) => s.signal === 'long').length;
+      finish(`Analysis done. ${ready} of ${result.strategies.length} setups have a buy signal.`, 'good');
+    }, (message) => finish(message, 'bad'));
+  } catch (e) { finish(e.message, 'bad'); }
 }
 
 // ---- Research input --------------------------------------------------------
@@ -86,7 +66,7 @@ function wireResearch() {
     setStatus('Fetching & parsing abstract…');
     try {
       const r = await api.researchLink(url);
-      if (r.ok) setStatus(`✓ Parsed: "${r.title}". It will feed the next pipeline run.`, 'ok');
+      if (r.ok) setStatus(`✓ Parsed: "${r.title}". It will feed the next analysis.`, 'ok');
       else setStatus(`✗ ${r.error}`, 'err');
     } catch (e) { setStatus(`✗ ${e.message}`, 'err'); }
   });
@@ -103,7 +83,7 @@ function wireResearch() {
   });
 
   $('#research-clear-btn').addEventListener('click', async () => {
-    await api.researchClear();
+    try { await api.researchClear(); } catch (e) { return setStatus(e.message, 'err'); }
     $('#research-url').value = '';
     $('#research-file').value = '';
     setStatus('Using the built-in illustrative research sample.', '');
@@ -128,45 +108,48 @@ function wireSectionNav() {
 
 // ---- Init ------------------------------------------------------------------
 async function init() {
+  await loadAdmin(); // first, so every panel draws the right controls once
   renderPipelineSkeleton();
   renderModes();
   wireAudit();
   wireResearch();
-  wireRiskButtons(() => refreshPositions());
-  wireGate(() => { refreshPositions(); refreshAudit(); });
-  $('#run-btn').addEventListener('click', runPipeline);
+  wireJournal();
+  wireSectionNav();
 
-  // Load instrument universe into the selector.
-  try {
-    const { universe, focus } = await api.universe();
-    const sel = $('#symbol');
-    universe.forEach((u) =>
-      sel.append(el('option', { value: u.symbol }, `${u.symbol} · ${u.label}`)));
-    if (focus) sel.value = focus; // default to the server's PRIMARY_FOCUS
-  } catch (e) {
-    toast('Could not load instrument list.', 'bad');
-  }
+  const refreshTrading = () => { refreshPositions(); refreshAudit(); };
+  wireRiskButtons(() => { refreshTrading(); renderAccounts(); });
+  wireGate(refreshTrading);
+  $('#run-btn').addEventListener('click', runAnalysis);
 
-  // If a previous run exists (server kept it), show it; else prompt a run.
-  try {
-    const last = await api.lastRun();
-    if (last && last.strategies) {
-      // Mark all pipeline stages done for the restored run.
+  // The last finished run (kept by the server) is shown to the admin only.
+  const showLastRun = async () => {
+    if (!isAdmin()) return;
+    try {
+      const last = await api.lastRun();
+      if (!last?.strategies) return;
       document.querySelectorAll('.stage-status').forEach((s) => { s.className = 'stage-status status-done'; s.textContent = 'done'; s.closest('.stage').classList.add('is-done'); });
       renderResult(last);
-    }
-  } catch { /* no prior run — fine */ }
+    } catch { /* no earlier run */ }
+  };
+  wireAdmin(() => { refreshFeed(); refreshTrading(); renderAccounts(); showLastRun(); });
 
-  refreshPositions();
-  refreshAudit();
-  startTickLoop(); // harmless when there are no open positions
-  wireSectionNav();
-  startClock();       // B5 — header session-clock badge
-  startWatchPanel();  // B6 — Live Watch panel (polls the watch-loop snapshot)
-  startAgentEcosystemPanel();  // Agent ecosystem panel (polls the coordination fabric)
-  renderAccounts();   // D9–D12 — Accounts & Prop Rules panel
-  wireJournal();      // Daily trading journal controls
-  renderDailyJournal(); // Daily trading journal panel
+  try {
+    const u = await api.universe();
+    $('#symbol').append(...u.universe.map((x) => el('option', { value: x.symbol }, `${x.symbol}: ${x.label}`)));
+    $('#timeframe').append(...u.timeframes.map((t) => el('option', { value: t }, `${parseInt(t, 10)}-minute`)));
+    $('#symbol').value = u.focus;
+    $('#timeframe').value = u.defaultTimeframe;
+  } catch { toast('Could not load the contract list.', 'bad'); }
+
+  startMarketPanel();
+  startClock();
+  startWatchPanel();
+  startAgentEcosystemPanel();
+  refreshTrading();
+  renderAccounts(refreshTrading);
+  renderDailyJournal();
+  showLastRun();
+  setInterval(refreshPositions, 5_000);
 }
 
 init();

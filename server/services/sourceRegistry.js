@@ -71,6 +71,18 @@ const MARKET_NEWS = [
       + 'fail-safe null). Feeds the news guard. Aggregator, not an exchange feed.',
   },
   {
+    id: 'tradingview_feed',
+    name: 'TradingView alert webhook (NQ, MNQ, ES, MES)',
+    category: 'market_news',
+    url: 'https://www.tradingview.com/',
+    auth: 'keyed',
+    credibilityTier: 'established',
+    cadenceHint: 'One message a minute while the owner\'s alert is running',
+    coverage: '1-minute bars, point values and tick sizes',
+    honestyLabel: HONESTY.REAL,
+    notes: 'The only price source. See services/tradingview.js.',
+  },
+  {
     id: 'yahoo_finance_news',
     name: 'Yahoo Finance — REMOVED',
     category: 'market_news',
@@ -82,9 +94,8 @@ const MARKET_NEWS = [
     honestyLabel: HONESTY.REMOVED,
     notes:
       'REMOVED per explicit user directive ("stop using yahoo completely"). All Yahoo '
-      + 'price, quote and news fetches were deleted. This left the lab with NO real '
-      + 'price feed — price bars are SYNTHETIC-only and macro cross-asset/mega-caps are '
-      + 'UNAVAILABLE until a real feed is wired.',
+      + 'price, quote and news fetches were deleted. Index futures prices now '
+      + 'come from the TradingView feed; macro cross-asset and mega-cap prices are UNAVAILABLE.',
   },
   {
     id: 'gdelt_doc',
@@ -374,8 +385,7 @@ export function registrySummary() {
     byHonesty: by('honestyLabel'),
     byAuth: by('auth'),
     note:
-      'FOUNDATION catalog only. Exactly one source (Forex Factory) is REAL today; '
-      + 'all others are ADAPTER_PENDING (engine not built) or ILLUSTRATIVE placeholders. '
+      'A catalog of sources. Each entry carries its own status label. '
       + 'This is a data map, not financial advice.',
   };
 }

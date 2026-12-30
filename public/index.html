@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI Trading Strategy Lab — Phase 1 (Demo)</title>
-  <meta name="description" content="A demo futures lab: a visible multi-agent research and backtest pipeline, with simulated trading under server-side risk controls. Prices are synthetic unless you upload your own history." />
-  <link rel="stylesheet" href="/css/styles.css?v=6" />
+  <title>AI Trading Strategy Lab | Demo</title>
+  <meta name="description" content="Practice futures trading on TradingView prices with 100K challenge rules. Demo only: every trade needs approval and no real orders are placed." />
+  <link rel="stylesheet" href="/css/styles.css?v=7" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'><rect width='30' height='30' rx='5' fill='%2313161a'/><rect x='5' y='13' width='5' height='9' fill='%23f4717f'/><rect x='12.5' y='6' width='5' height='14' fill='%2345c28e'/><rect x='20' y='10' width='5' height='9' fill='%2345c28e'/></svg>" />
 </head>
 <body>
@@ -14,7 +14,7 @@
 
   <!-- ================= Top honesty banner ================= -->
   <div class="disclaimer-bar" role="note">
-    <strong>Not financial advice.</strong> Educational demo. Backtests are hypothetical and <em>not</em> guaranteed returns. All trading here is <span class="tag tag-demo">DEMO</span> (simulated).
+    <strong>Not financial advice.</strong> Practice only. Trades are simulated and no real orders are placed.
   </div>
 
   <!-- ================= Header ================= -->
@@ -27,34 +27,30 @@
       </svg>
       <div>
         <h1>AI Trading Strategy Lab</h1>
-        <p class="subtitle">MNQ and NQ focus · Phase 1 demo</p>
+        <p class="subtitle">NQ, MNQ, ES and MES practice</p>
       </div>
     </div>
 
     <!-- Session clock badge (B5) — live ET session + flatten countdown -->
-    <div id="clock-badge" class="clock-badge" role="status" aria-live="polite" title="US market session (Eastern Time)">
+    <div id="clock-badge" class="clock-badge" role="status" aria-live="polite" title="Futures session, New York time">
       <span class="clock-dot" aria-hidden="true">●</span>
       <span class="clock-session">—</span>
       <span class="clock-time"></span>
     </div>
 
-    <!-- Mode selector (UI scaffolding only in Phase 1) -->
-    <div class="mode-selector" role="group" aria-label="Operating mode">
-      <button class="mode-btn is-active" data-mode="demo" aria-pressed="true">
-        DEMO <span class="mode-sub">Active</span>
-      </button>
-      <button class="mode-btn is-disabled" data-mode="paper" disabled aria-disabled="true" title="Connect keys in Phase 2">
-        PAPER <span class="mode-sub">Phase 2</span>
-      </button>
-      <button class="mode-btn is-disabled" data-mode="live" disabled aria-disabled="true" title="Unlocks after checklist in Phase 3">
-        LIVE <span class="mode-sub">Phase 3</span>
-      </button>
+    <span id="feed-badge" class="feed-badge" role="status">Feed: checking</span>
+    <span class="mode-chip" title="Live trading is locked. The lab cannot send real orders.">Demo only</span>
+    <div class="account-menu">
+      <button class="btn btn-sm visitor-only" data-signin>Admin sign in</button>
+      <button id="password-btn" class="btn btn-sm btn-ghost admin-only">Change password</button>
+      <button id="signout-btn" class="btn btn-sm btn-ghost admin-only">Sign out</button>
     </div>
   </header>
   <nav class="section-nav" aria-label="Sections">
-    <a href="#run-section">Run</a>
-    <a href="#positions-section">Positions</a>
-    <a href="#strategies-section" class="needs-run">Strategies</a>
+    <a href="#market-section">Market</a>
+    <a href="#run-section">Analysis</a>
+    <a href="#positions-section">Demo trades</a>
+    <a href="#strategies-section" class="needs-run">Setups</a>
     <a href="#watch-section">Live watch</a>
     <a href="#agents-section">Agents</a>
     <a href="#accounts-section">Accounts</a>
@@ -63,26 +59,65 @@
   </div>
 
   <main id="main">
-    <!-- ================= Control bar ================= -->
-    <section id="run-section" class="panel" aria-label="Run controls">
+    <div id="risk-banner" class="risk-banner" role="alert" hidden></div>
+    <!-- ================= Account strip (trading.js) ================= -->
+    <div id="risk-panel" class="risk-panel" aria-label="Demo account and limits"></div>
+
+    <!-- ================= Market (market.js) ================= -->
+    <section id="market-section" class="panel" aria-label="Market">
+      <h2 class="panel-title">Market
+        <span class="segmented" role="group" aria-label="Index on the chart">
+          <button type="button" data-index="nasdaq" aria-pressed="true">Nasdaq-100</button>
+          <button type="button" data-index="sp500" aria-pressed="false">S&amp;P 500</button>
+        </span>
+      </h2>
+      <div class="market-grid">
+        <div>
+          <div id="tv-chart" class="tv-chart"></div>
+          <p class="hint">Index chart by TradingView, for watching only. It is not the futures contract, and no trade uses it.</p>
+        </div>
+        <div class="feed-side">
+          <h3 class="section-label">Prices the demo trades on</h3>
+          <div id="contracts" class="contracts"></div>
+          <p id="feed-line" class="hint" aria-live="polite"></p>
+        </div>
+      </div>
+      <details id="feed-setup" class="feed-setup admin-only">
+        <summary>Connect TradingView</summary>
+        <ol class="setup-steps">
+          <li>You need a paid TradingView plan (Essential or higher) with two-factor sign-in turned on. Without the CME real-time subscription, prices arrive about 10 minutes late.</li>
+          <li>Open <strong>CME_MINI:NQ1!</strong> on a <strong>1-minute</strong> chart, open the Pine Editor, paste this script, save it and add it to the chart.
+            <div class="copy-block"><button class="btn btn-sm" data-copy="#hook-script">Copy script</button><pre id="hook-script" tabindex="0">Loading...</pre></div></li>
+          <li>Create one alert. Condition: this script, then <strong>Any alert() function call</strong>. Expiry: the longest your plan allows.</li>
+          <li>Under Notifications, turn on <strong>Webhook URL</strong> and paste this address.
+            <div class="copy-block"><button class="btn btn-sm" data-copy="#hook-url">Copy address</button><pre id="hook-url" tabindex="0">Loading...</pre></div></li>
+          <li>The four contracts above should change from Not connected within two minutes while the market is open. When an alert expires, the feed stops and new trades are blocked until you renew it.</li>
+        </ol>
+        <p class="hint">The script contains a private key. Do not publish or share it.</p>
+      </details>
+    </section>
+
+    <!-- ================= Analysis (admin) ================= -->
+    <section id="run-section" class="panel" aria-label="Analysis">
+      <h2 class="panel-title">Analysis</h2>
+      <div class="visitor-only locked-note">
+        <p>Running an analysis, approving demo trades and the kill switch are for the admin.</p>
+        <button class="btn" data-signin>Admin sign in</button>
+      </div>
+      <div class="admin-only">
       <div class="control-bar">
-      <div class="control-group">
-        <label for="symbol">Instrument</label>
-        <select id="symbol" aria-label="Choose instrument"></select>
+        <div class="control-group">
+          <label for="symbol">Contract</label>
+          <select id="symbol"></select>
+        </div>
+        <div class="control-group">
+          <label for="timeframe">Bars</label>
+          <select id="timeframe"></select>
+        </div>
+        <button id="run-btn" class="btn btn-primary">Run analysis</button>
+        <p id="run-note" class="run-note" aria-live="polite"></p>
       </div>
-      <div class="control-group">
-        <label for="timeframe">Timeframe</label>
-        <select id="timeframe" aria-label="Choose timeframe">
-          <option value="daily">Daily</option>
-          <option value="hourly">Hourly</option>
-        </select>
-      </div>
-      <div class="control-group grow">
-        <span class="label-static">Data source</span>
-        <span id="data-badge" class="badge badge-neutral" aria-live="polite">—</span>
-      </div>
-      <button id="run-btn" class="btn btn-primary">Run pipeline</button>
-      </div>
+      <div id="pipeline" class="pipeline"></div>
       <!-- Research input (optional): tucked away so the run controls stay in front -->
       <details class="research-box">
         <summary>Add a research paper to the next run (optional)</summary>
@@ -100,33 +135,14 @@
           <p id="research-status" class="research-status" aria-live="polite"></p>
         </div>
       </details>
-    </section>
-
-    <!-- ================= Account strip (filled by trading.js) ================= -->
-    <div id="risk-panel" class="risk-panel" aria-label="Demo account and risk status"></div>
-
-    <!-- ================= Pipeline ================= -->
-    <section class="panel" aria-label="AI pipeline">
-      <h2 class="panel-title">Pipeline</h2>
-      <div id="pipeline" class="pipeline"></div>
-      <p class="before-run">No run yet since the server started. Pick an instrument and press Run pipeline to see charts, ranked strategies, agent votes and the reasoning behind them.</p>
+      </div>
     </section>
 
     <!-- ================= Dashboard grid ================= -->
     <div class="dashboard">
       <section class="panel span-8 needs-run" aria-label="Charts">
-        <h2 class="panel-title">Price and equity curve
-          <span class="legend-inline">
-            <span class="tag tag-backtest">BACKTEST</span> hypothetical ·
-            <span class="tag tag-demo">DEMO</span> simulated live
-          </span>
-        </h2>
+        <h2 class="panel-title">Bars used <span id="run-label" class="hint"></span></h2>
         <div class="chart-wrap"><canvas id="price-chart" aria-label="Price chart"></canvas></div>
-        <div class="chart-controls">
-          <label for="equity-strategy" class="label-static">Equity curve:</label>
-          <select id="equity-strategy" aria-label="Choose strategy equity curve"></select>
-        </div>
-        <div class="chart-wrap"><canvas id="equity-chart" aria-label="Equity curve chart"></canvas></div>
       </section>
 
       <section class="panel span-4 needs-run" aria-label="Agent consensus">
@@ -135,39 +151,40 @@
         <div id="votes" class="votes"></div>
       </section>
 
-      <section id="positions-section" class="panel span-7" aria-label="Demo positions and risk">
-        <h2 class="panel-title">Demo positions <span class="tag tag-demo">DEMO</span></h2>
+      <section id="positions-section" class="panel span-7" aria-label="Demo trades">
+        <h2 class="panel-title">Demo trades</h2>
         <div class="positions-wrap">
           <table class="positions-table" id="positions-table">
             <thead>
-              <tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>TP</th><th>Last</th><th>P&amp;L</th><th>Status</th></tr>
+              <tr><th>Contract</th><th>Side</th><th>Qty</th><th>Entry</th><th>Stop</th><th>Target</th><th>Last</th><th>P&amp;L</th><th>Status</th></tr>
             </thead>
-            <tbody><tr><td colspan="9" class="empty">No demo positions yet. Approve a strategy to deploy.</td></tr></tbody>
+            <tbody><tr><td colspan="9" class="empty">Loading...</td></tr></tbody>
           </table>
         </div>
-        <div class="risk-actions">
+        <p id="earlier-trades" class="hint earlier"></p>
+        <div class="risk-actions admin-only">
           <button id="kill-btn" class="btn btn-danger">Kill switch</button>
-          <button id="reset-risk-btn" class="btn btn-ghost">Re-arm</button>
-          <span class="hint">Cancels all demo orders &amp; halts agents.</span>
+          <button id="rearm-btn" class="btn" hidden>Clear kill switch</button>
+          <span class="hint">Closes every demo trade at the last price and stops new ones.</span>
         </div>
       </section>
 
       <section class="panel span-5" aria-label="Audit trail">
-        <h2 class="panel-title">Audit trail <span class="hint">Append-only</span>
+        <h2 class="panel-title">Audit trail 
           <button id="audit-refresh" class="btn btn-ghost btn-sm">Refresh</button>
         </h2>
         <div id="audit" class="audit-trail"></div>
       </section>
 
       <section id="strategies-section" class="panel span-12 needs-run" aria-label="Strategies">
-        <h2 class="panel-title">Strategies <span class="hint">Ranked. Backtested results are hypothetical and kept separate from DEMO.</span></h2>
+        <h2 class="panel-title">Setups <span class="hint">Ranked by checklist, market regime and current signal. Only a buy signal can be traded.</span></h2>
         <div id="strategies" class="strategy-grid"></div>
       </section>
 
     <!-- ================= Live Watch (B6) ================= -->
     <section id="watch-section" class="panel span-12" aria-label="Live market watch">
       <h2 class="panel-title">Live watch
-        <span class="hint">Breadth, macro and the session clock. Notable changes are written to the audit trail.</span>
+        <span class="hint">News windows, index direction and macro. Changes are written to the audit trail.</span>
       </h2>
       <div id="live-watch" class="live-watch">
         <p class="empty">Starting the watch loop… the first snapshot appears within a few seconds.</p>
@@ -183,7 +200,7 @@
 
       <section class="panel span-6 needs-run" aria-label="Research map">
         <h2 class="panel-title">Research map</h2>
-        <p class="hint" style="margin-bottom:12px">How research links to the strategies it inspired, and the instrument they trade.</p>
+        <p class="hint" style="margin-bottom:12px">How research links to each setup and the contract.</p>
         <div id="research-map" class="research-map"></div>
       </section>
 
@@ -194,20 +211,20 @@
 
       <section id="agents-section" class="panel span-12" aria-label="Agent ecosystem">
         <h2 class="panel-title">Agent ecosystem
-          <span class="hint">Agents publish findings &amp; react to each other every tick — <span class="tag tag-demo">DEMO</span> inform-only, <span class="tag tag-synthetic">SYNTHETIC</span></span>
+          <span class="hint">What each agent last saw. They inform and never trade.</span>
         </h2>
         <div id="agent-ecosystem" class="agent-ecosystem">
           <p class="empty">Ecosystem warming up… the first agent messages appear within a few seconds.</p>
         </div>
       </section>
 
-      <section id="accounts-section" class="panel span-12" aria-label="Accounts and prop rules">
-        <h2 class="panel-title">Accounts and prop rules <span class="tag-demo">DEMO-ENFORCED</span></h2>
+      <section id="accounts-section" class="panel span-12" aria-label="Accounts and rules">
+        <h2 class="panel-title">Accounts and rules</h2>
         <div id="accounts-panel" class="accounts-panel"></div>
       </section>
 
       <section id="journal-section" class="panel span-12" aria-label="Daily trading journal">
-        <h2 class="panel-title">Daily trading journal <span class="tag-demo">DEMO</span>
+        <h2 class="panel-title">Journal
           <button id="journal-refresh" class="btn btn-ghost btn-sm">Refresh</button>
           <a id="journal-download" class="btn btn-ghost btn-sm" href="/api/journal/today.md" download="trading-journal.md">Download .md</a>
         </h2>
@@ -215,7 +232,7 @@
       </section>
 
       <section class="panel span-12" aria-label="Modes explainer">
-        <h2 class="panel-title">Modes and what each will require</h2>
+        <h2 class="panel-title">What demo, challenge and live mean here</h2>
         <div id="modes-explainer" class="modes-explainer"></div>
       </section>
     </div>
@@ -225,24 +242,49 @@
   <div id="gate-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="gate-title" hidden>
     <div class="modal-backdrop" data-close></div>
     <div class="modal-card" role="document">
-      <h2 id="gate-title">Approval Gate</h2>
-      <p class="hint">No strategy deploys — even to DEMO — without your explicit approval. Review the summary, risk checks, and agent votes below.</p>
+      <h2 id="gate-title">Review this trade</h2>
+      <p class="hint">Nothing opens without your approval. These checks run again when you approve and when the order fills.</p>
       <div id="gate-body" class="gate-body"></div>
       <div class="modal-actions">
-        <button id="gate-reject" class="btn btn-ghost">Reject</button>
-        <button id="gate-approve" class="btn btn-primary">Approve and deploy to DEMO</button>
+        <button class="btn btn-ghost" data-close>Close</button>
+        <button id="gate-reject" class="btn">Reject</button>
+        <button id="gate-approve" class="btn btn-primary">Approve demo trade</button>
       </div>
     </div>
   </div>
 
+  <!-- ================= Admin dialogs (admin.js) ================= -->
+  <dialog id="signin-dialog" class="dialog" aria-labelledby="signin-title">
+    <form method="dialog">
+      <h2 id="signin-title">Admin sign in</h2>
+      <label class="field"><span class="field-label">Password</span>
+        <input type="password" name="password" autocomplete="current-password" required autofocus /></label>
+      <p class="form-error" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Sign in</button></div>
+    </form>
+  </dialog>
+  <dialog id="password-dialog" class="dialog" aria-labelledby="password-title">
+    <form method="dialog">
+      <h2 id="password-title">Change password</h2>
+      <label class="field"><span class="field-label">Current password</span>
+        <input type="password" name="current" autocomplete="current-password" required /></label>
+      <label class="field"><span class="field-label">New password</span>
+        <input type="password" name="next" autocomplete="new-password" minlength="12" required /><span class="field-hint">At least 12 characters.</span></label>
+      <label class="field"><span class="field-label">New password again</span>
+        <input type="password" name="again" autocomplete="new-password" minlength="12" required /></label>
+      <p class="form-error" role="alert"></p>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Change password</button></div>
+    </form>
+  </dialog>
+
   <!-- ================= Footer ================= -->
   <footer class="app-footer">
-    <p><strong>AI Trading Strategy Lab</strong> — Phase 1 (Demo). Built with Node.js + Express and vanilla JS (no build step).</p>
-    <p class="muted">Not financial advice. Data may be <span class="tag tag-synthetic">SYNTHETIC</span> if a live source is unavailable. Backtests are hypothetical. Demo trading is simulated and places no real orders.</p>
+    <p>AI Trading Strategy Lab. Demo trading only.</p>
+    <p class="muted">Not financial advice. Demo results leave out commissions and do not predict real results.</p>
   </footer>
 
   <!-- Chart.js vendored locally (no CDN dependency at runtime). -->
   <script src="/vendor/chart.umd.min.js"></script>
-  <script type="module" src="/js/main.js?v=8"></script>
+  <script type="module" src="/js/main.js?v=9"></script>
 </body>
 </html>

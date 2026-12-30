@@ -1,243 +1,187 @@
 // =============================================================================
-//  accounts.js — Accounts & Prop Rules panel (D9–D12). Front end.
+//  accounts.js — Accounts and rules panel.
 //
-//  Renders:
-//   • an honesty notice (demo-enforced, not connected, no credentials),
-//   • the account / prop-challenge profile cards + activate controls,
-//   • a config-only Tradeify profile form (broker-link fields DISABLED/greyed),
-//   • the LIVE prop-rule status (trailing DD, daily loss, consistency, 10s),
-//   • the Tradeify rule list + NinjaTrader connection reality,
-//   • a DRY-RUN NinjaTrader OIF preview with the resolved FRONT-MONTH contract.
+//   • which rules the demo follows, and where each limit stands right now
+//   • adding a challenge or live account: the form asks for EVERY rule and
+//     nothing is filled in, because plans differ and firms change their numbers
+//   • live accounts are saved but locked: the lab cannot send real orders
+//   • a dry-run NinjaTrader order preview
 //
-//  Everything is read from /api/accounts/*. No credentials are ever collected.
+//  No broker logins are ever asked for. Changes need the admin sign-in.
 // =============================================================================
-import { api, $, el, fmtMoney, toast } from './api.js';
+import { api, $, el, fmtMoney, toast } from './api.js?v=2';
+import { isAdmin } from './admin.js?v=1';
 
-const root = () => document.getElementById('accounts-panel');
+const TYPE = { DEMO: ['tag-demo', 'Demo'], PROP_CHALLENGE: ['tag-real', 'Challenge'], LIVE_FUNDED: ['tag-none', 'Live, locked'] };
+const TRAILS = { END_OF_DAY: 'end of day', INTRADAY: 'intraday' };
 
-const NOTICE = `This is a <strong>demo-enforced prop-rule simulation</strong>. NinjaTrader and Tradeify are
-  <strong>NOT connected</strong> — no credentials are collected or stored, and <strong>no live orders</strong> are
-  placed. Prop rules are modelled from Tradeify's published rules <em>(as of Nov 2026 — verify current rules in the
-  Tradeify Help Center)</em>. Not financial advice; backtests are not guarantees of future results.`;
+let onChanged = () => {};
 
-function badge(text, kind) { return `<span class="tag-${kind}">${text}</span>`; }
-
-function profileCard(a) {
-  const typeKind = a.type === 'DEMO' ? 'demo' : (a.type === 'LIVE_FUNDED' ? 'synthetic' : 'backtest');
-  const locked = a.status === 'locked';
-  return `
-    <div class="acct-card ${a.active ? 'acct-active' : ''}">
-      <div class="acct-head">
-        <strong>${a.label}</strong>
-        ${a.active ? badge('ACTIVE', 'real') : ''}
-        ${badge(a.type.replace('_', ' '), typeKind)}
-        ${locked ? badge('LOCKED (P1)', 'synthetic') : ''}
-      </div>
-      <div class="acct-grid">
-        <div><span>Size</span>${fmtMoney(a.accountSize)}</div>
-        <div><span>Trailing DD</span>${fmtMoney(a.trailingMaxDrawdown)}</div>
-        <div><span>Daily loss</span>${a.dailyLossLimit ? fmtMoney(a.dailyLossLimit) : '—'}</div>
-        <div><span>Consistency</span>${a.consistencyPct ? (a.consistencyPct * 100).toFixed(0) + '%' : '—'}</div>
-        <div><span>Profit target</span>${a.profitTarget ? fmtMoney(a.profitTarget) : '—'}</div>
-        <div><span>Flatten by</span>${a.flattenByET} ET</div>
-      </div>
-      ${a.active ? '' : `<button class="btn btn-small" data-activate="${a.id}" ${locked ? 'disabled title="Live funded profiles are locked in Phase 1"' : ''}>Activate</button>`}
-    </div>`;
+/** Run an admin action, show a refusal, then redraw. */
+async function act(call, done) {
+  try { await call(); toast(done, 'good'); } catch (e) { toast(e.message, 'bad'); return; }
+  await renderAccounts(onChanged);
+  onChanged();
 }
 
-function statusRow(label, obj, extra = '') {
-  const kind = obj.breached ? 'bad' : 'good';
-  return `<div class="rule-row rule-${kind}">
-    <div class="rule-name">${label} <span class="rule-sev">${obj.severity || ''}</span></div>
-    <div class="rule-note">${obj.note}${extra}</div>
-  </div>`;
+// ---- Account cards -------------------------------------------------------------
+function accountCard(a) {
+  const [cls, text] = TYPE[a.type];
+  const c = a.config || {};
+  const fact = (k, v) => el('div', {}, [el('span', {}, k), v]);
+  return el('div', { class: `acct-card ${a.active ? 'acct-active' : ''}` }, [
+    el('div', { class: 'acct-head' }, [
+      el('strong', {}, a.label),
+      el('span', { class: `tag ${cls}` }, text),
+      a.active ? el('span', { class: 'tag tag-real' }, 'Demo follows this') : null,
+    ]),
+    el('div', { class: 'acct-grid' }, [
+      fact('Size', fmtMoney(a.accountSize)),
+      fact('Target', a.profitTarget ? fmtMoney(a.profitTarget) : 'None'),
+      fact('Drawdown', `${fmtMoney(a.trailingMaxDrawdown)}, ${TRAILS[c.drawdownType] || '—'}`),
+      fact('Daily loss', a.dailyLossLimit ? fmtMoney(a.dailyLossLimit) : 'None'),
+      fact('Contracts', `${c.maxMinis ?? '—'} mini / ${c.maxMicros ?? '—'} micro`),
+      fact('Consistency', a.consistencyPct ? `${Math.round(a.consistencyPct * 100)}%` : 'None'),
+      fact('Flat by', `${a.flattenByET} ET`),
+    ]),
+    c.source ? el('p', { class: 'hint' }, c.source) : null,
+    isAdmin() && a.type !== 'DEMO' || (isAdmin() && !a.active) ? el('div', { class: 'acct-buttons' }, [
+      !a.active && a.type !== 'LIVE_FUNDED' ? el('button', { class: 'btn btn-sm', onclick: () => {
+        if (confirm(`Follow "${a.label}" on the demo? The demo balance restarts at ${fmtMoney(a.accountSize)}.`)) act(() => api.activateAccount(a.id), `The demo now follows ${a.label}.`);
+      } }, 'Use on the demo') : null,
+      a.type !== 'DEMO' && !a.active ? el('button', { class: 'btn btn-sm btn-ghost', onclick: () => {
+        if (confirm(`Remove "${a.label}" from the list?`)) act(() => api.removeAccount(a.id), 'Account removed.');
+      } }, 'Remove') : null,
+    ]) : null,
+  ]);
 }
 
-function renderStatus(s) {
-  if (!s || !s.ok) return '<p class="muted">No active account.</p>';
-  const td = s.trailingDrawdown, dll = s.dailyLossLimit, c = s.consistency, t = s.tenSecondRule;
-  const fg = s.frequencyGuards;
-  const tenKind = t.ok ? 'good' : 'warn';
-  const consKind = !c.applicable ? 'good' : (c.payoutEligible ? 'good' : 'warn');
-  const flags = (t.subTenSecondTrades || []).length;
-  return `
-    <div class="rule-status">
-      <div class="rule-topline">
-        Net-liq <strong>${fmtMoney(s.netLiq)}</strong> · equity ${fmtMoney(s.equity)} · unrealized ${fmtMoney(s.unrealized)}
-        ${s.halted ? badge('HALTED: ' + s.haltReason, 'synthetic') : badge('TRADING OK', 'real')}
-      </div>
-      ${s.account && s.riskTier ? `
-      <div class="rule-row rule-good">
-        <div class="rule-name">Active account → risk tier <span class="rule-sev">SIZE-AWARE</span></div>
-        <div class="rule-note">
-          Enforcing <strong>${s.account.label}</strong> · size <strong>${fmtMoney(s.account.size)}</strong>.
-          Risk recognizes this size → daily loss limit <strong>${s.riskTier.dailyLossLimit != null ? fmtMoney(s.riskTier.dailyLossLimit) : '—'}</strong>,
-          trailing max drawdown <strong>${s.riskTier.trailingMaxDrawdown != null ? fmtMoney(s.riskTier.trailingMaxDrawdown) : '—'}</strong>
-          (from the $${(s.account.size / 1000)}k tier)${s.riskTier.tierMatch === false ? ' <span class="rule-sev">OVERRIDE</span>' : ''}.
-          Switching the active account/size recomputes both.
-        </div>
-      </div>` : ''}
-      ${statusRow('Trailing max drawdown', td, ` <small>(floor ${fmtMoney(td.floor)}, HWM ${fmtMoney(td.highWaterMark)})</small>`)}
-      ${statusRow('Daily loss limit', dll)}
-      ${s.lossStop && s.lossStop.enabled ? `
-      <div class="rule-row rule-${s.lossStop.breached ? 'warn' : 'good'}">
-        <div class="rule-name">Two-loss daily stop <span class="rule-sev">ENFORCED</span></div>
-        <div class="rule-note">${s.lossStop.note}</div>
-      </div>` : ''}
-      <div class="rule-row rule-${consKind}">
-        <div class="rule-name">Consistency <span class="rule-sev">REPORT</span></div>
-        <div class="rule-note">${c.note}</div>
-      </div>
-      <div class="rule-row rule-${tenKind}">
-        <div class="rule-name">10-second rule <span class="rule-sev">REPORT</span></div>
-        <div class="rule-note">${t.note} ${t.totalTrades ? `(${t.pctTradesOver10s}% of trades &gt;10s, ${t.pctProfitFromOver10s}% of profit; ${flags} sub-10s flag${flags === 1 ? '' : 's'})` : ''}</div>
-      </div>
-      <div class="rule-row rule-good">
-        <div class="rule-name">Flatten by deadline <span class="rule-sev">AUTO</span></div>
-        <div class="rule-note">${s.flatten.note}</div>
-      </div>
-      <div class="rule-row rule-good">
-        <div class="rule-name">No hedging <span class="rule-sev">${s.noHedging.enabled ? 'ON' : 'OFF'}</span></div>
-        <div class="rule-note">Opposing positions in NQ/MNQ/ES/MES are blocked. Open now: ${s.noHedging.openPositions.length}.</div>
-      </div>
-      ${fg ? `
-      <div class="rule-row rule-${fg.cooldownOk ? 'good' : 'warn'}">
-        <div class="rule-name">Anti-HFT cooldown <span class="rule-sev">ENFORCED</span></div>
-        <div class="rule-note">Minimum ${fg.cooldownSeconds}s between entries. ${fg.cooldownOk ? 'Ready — no cooldown active.' : `Waiting ${fg.cooldownRemainingSec}s before the next entry.`}</div>
-      </div>
-      <div class="rule-row rule-good">
-        <div class="rule-name">Minimum hold <span class="rule-sev">ENFORCED</span></div>
-        <div class="rule-note">Each trade stays open ≥ ${fg.minHoldSeconds}s before a stop/take-profit exit${fg.openPositions && fg.minHoldRemainingSec > 0 ? ` (youngest open: ${fg.minHoldRemainingSec}s to go)` : ''}. Compliance/safety flattens override this.</div>
-      </div>` : ''}
-      <div class="rule-actions">
-        <button class="btn btn-small" id="rules-refresh">Refresh status</button>
-        <button class="btn btn-small btn-ghost" id="rules-reset">Reset prop state (demo)</button>
-      </div>
-    </div>`;
+// ---- Rule status ----------------------------------------------------------------
+function ruleRow(name, state, note) {
+  return el('div', { class: `rule-row rule-${state}` }, [el('div', { class: 'rule-name' }, name), el('div', { class: 'rule-note' }, note)]);
+}
+const ok = (bad, level = 'bad') => (bad ? level : 'good');
+
+function ruleRows(r) {
+  return [
+    ruleRow('Trailing drawdown', ok(r.trailingDrawdown.breached), r.trailingDrawdown.note),
+    ruleRow(r.dailyLossLimit.setByLab ? 'Daily loss limit (set by the lab)' : 'Daily loss limit', ok(r.dailyLossLimit.breached), r.dailyLossLimit.note),
+    r.profitTarget ? ruleRow('Profit target', 'good', r.profitTarget.note) : null,
+    ruleRow('Contract limit', 'good', r.contracts.note),
+    ruleRow('Two-loss stop (lab rule)', ok(r.lossStop.breached, 'warn'), r.lossStop.note),
+    ruleRow('One direction only', 'good', r.noHedging.note),
+    ruleRow('Flat by the close', 'good', r.flatten.note),
+    ruleRow('Time between entries', ok(!r.cooldown.ok, 'warn'), r.cooldown.note),
+    ruleRow('10-second rule', ok(!r.tenSecondRule.ok, 'warn'), r.tenSecondRule.note),
+    ruleRow('Consistency', ok(!r.consistency.ok, 'warn'), r.consistency.note),
+  ].filter(Boolean);
 }
 
-function configForm(presets) {
-  const sizes = Object.keys(presets.tiers);
-  return `
-    <form id="acct-form" class="acct-form">
-      <div class="form-row">
-        <label>Plan
-          <select name="plan">
-            <option value="Growth">Growth (35% consistency)</option>
-            <option value="Lightning">Lightning (tiered 20→30%)</option>
-            <option value="Select">Select (30% eval / none funded)</option>
-          </select>
-        </label>
-        <label>Account size
-          <select name="accountSize">${sizes.map((s) => `<option value="${s}">$${(s / 1000)}k</option>`).join('')}</select>
-        </label>
-        <label>Type
-          <select name="type">
-            <option value="PROP_CHALLENGE">Prop challenge (eval)</option>
-            <option value="LIVE_FUNDED">Funded (config only — locked P1)</option>
-          </select>
-        </label>
-      </div>
-      <fieldset class="broker-fields" disabled>
-        <legend>Broker link (disabled in Phase 1 — no credentials collected)</legend>
-        <div class="form-row">
-          <label>Tradovate username <input type="text" placeholder="disabled in Phase 1"></label>
-          <label>Tradovate API key <input type="password" placeholder="never stored"></label>
-        </div>
-      </fieldset>
-      <button class="btn" type="submit">Save profile (config only)</button>
-    </form>`;
+// ---- Add an account ---------------------------------------------------------------
+function field(name, label, input, hint) {
+  return el('label', { class: 'field', 'data-field': name }, [
+    el('span', { class: 'field-label' }, label), input,
+    hint ? el('span', { class: 'field-hint' }, hint) : null,
+    el('span', { class: 'field-error', id: `err-${name}` }),
+  ]);
+}
+const numberInput = (name, attrs = {}) => el('input', { type: 'number', name, inputmode: 'decimal', min: '0', step: 'any', 'aria-describedby': `err-${name}`, ...attrs });
+const select = (name, options) => el('select', { name, 'aria-describedby': `err-${name}` },
+  [['', 'Choose'], ...options].map(([v, t]) => el('option', { value: v }, t)));
+
+/** A number box with an explicit "none" tick, so a blank is never taken as "no rule". */
+function optionalNumber(name, noneName, noneText) {
+  const input = numberInput(name);
+  const tick = el('input', { type: 'checkbox', name: noneName });
+  tick.addEventListener('change', () => { input.disabled = tick.checked; if (tick.checked) input.value = ''; });
+  return el('span', { class: 'with-none' }, [input, el('span', { class: 'none-tick' }, [tick, noneText])]);
 }
 
-function ntPreview() {
-  return `
-    <div class="nt-preview">
-      <div class="form-row">
-        <label>Instrument
-          <select id="nt-symbol"><option>NQ</option><option>MNQ</option><option>ES</option><option>MES</option></select>
-        </label>
-        <button class="btn btn-small" id="nt-btn">Preview NinjaTrader order (dry-run)</button>
-      </div>
-      <div id="nt-out"></div>
-    </div>`;
-}
+function accountForm() {
+  const form = el('form', { class: 'acct-form', novalidate: '' }, [
+    el('p', { class: 'hint' }, 'Copy each rule from your own dashboard. Nothing is filled in for you, because plans differ and firms change their numbers. No logins are asked for.'),
+    el('div', { class: 'fields' }, [
+      field('type', 'Account type', select('type', [['PROP_CHALLENGE', 'Challenge'], ['LIVE_FUNDED', 'Live (saved, but locked)']])),
+      field('label', 'Name', el('input', { type: 'text', name: 'label', maxlength: '60', autocomplete: 'off' })),
+      field('firm', 'Firm', el('input', { type: 'text', name: 'firm', maxlength: '40', placeholder: 'Tradeify', autocomplete: 'off' }), 'Blank means Tradeify.'),
+      field('plan', 'Plan', el('input', { type: 'text', name: 'plan', maxlength: '40', autocomplete: 'off' }), 'Optional.'),
+      field('accountSize', 'Account size ($)', numberInput('accountSize')),
+      field('profitTarget', 'Profit target ($)', numberInput('profitTarget')),
+      field('maxDrawdown', 'Maximum drawdown ($)', numberInput('maxDrawdown')),
+      field('drawdownType', 'Drawdown follows', select('drawdownType', [['END_OF_DAY', 'End-of-day balance'], ['INTRADAY', 'Highest balance during the day']])),
+      field('dailyLossLimit', 'Daily loss limit ($)', optionalNumber('dailyLossLimit', 'noDailyLoss', 'None')),
+      field('consistencyPct', 'Consistency limit (%)', optionalNumber('consistencyPct', 'noConsistency', 'None')),
+      field('maxMinis', 'Most minis at once', numberInput('maxMinis', { step: '1' })),
+      field('maxMicros', 'Most micros at once', numberInput('maxMicros', { step: '1' })),
+      field('flattenByET', 'Flat by (New York time)', el('input', { type: 'time', name: 'flattenByET', 'aria-describedby': 'err-flattenByET' })),
+    ]),
+    el('button', { class: 'btn btn-primary', type: 'submit' }, 'Save account'),
+  ]);
+  const type = form.elements.type;
+  type.addEventListener('change', () => { $('[data-field=profitTarget]', form).hidden = type.value === 'LIVE_FUNDED'; });
 
-export async function renderAccounts() {
-  const host = root();
-  if (!host) return;
-  let data, presets, tradeify, status;
-  try {
-    [data, presets, tradeify, status] = await Promise.all([
-      api.accounts(), api.accountPresets(), api.tradeify(), api.rulesStatus(),
-    ]);
-  } catch (e) { host.innerHTML = `<p class="muted">Accounts unavailable: ${e.message}</p>`; return; }
-
-  const conn = tradeify.connection;
-  host.innerHTML = `
-    <div class="acct-notice">${NOTICE}</div>
-    <div class="acct-cards">${data.accounts.map(profileCard).join('')}</div>
-
-    <h3 class="section-label">Prop-rule status on the active DEMO account</h3>
-    <div id="rules-host">${renderStatus(status)}</div>
-
-    <details><summary>Configure a Tradeify profile (config only)</summary>
-    ${configForm(presets)}</details>
-
-    <details><summary>Tradeify rules in force (modelled, verify in the Help Center)</summary>
-    <ul class="rule-list">${tradeify.rules.map((r) => `<li>${r}</li>`).join('')}</ul></details>
-
-    <details><summary>NinjaTrader / Tradeify connection <span class="tag-none tag">NOT CONNECTED</span></summary>
-    <ul class="rule-list">${conn.points.map((p) => `<li>${p}</li>`).join('')}</ul></details>
-
-    <details><summary>NinjaTrader order preview (dry run, front-month contract)</summary>
-    ${ntPreview()}</details>`;
-
-  wire(host);
-}
-
-function wire(host) {
-  host.querySelectorAll('[data-activate]').forEach((b) =>
-    b.addEventListener('click', async () => {
-      try { await api.activateAccount(b.dataset.activate); toast('Active account switched', 'good'); renderAccounts(); }
-      catch (e) { toast(e.message, 'bad'); }
-    }));
-
-  const refresh = host.querySelector('#rules-refresh');
-  if (refresh) refresh.addEventListener('click', async () => {
-    const s = await api.rulesStatus();
-    host.querySelector('#rules-host').innerHTML = renderStatus(s);
-    wire(host);
-  });
-  const reset = host.querySelector('#rules-reset');
-  if (reset) reset.addEventListener('click', async () => {
-    const s = await api.rulesReset(); toast('Prop state reset', 'good');
-    host.querySelector('#rules-host').innerHTML = renderStatus(s);
-    wire(host);
-  });
-
-  const form = host.querySelector('#acct-form');
-  if (form) form.addEventListener('submit', async (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const fd = new FormData(form);
+    const body = Object.fromEntries(new FormData(form));
+    body.noDailyLoss = form.elements.noDailyLoss.checked;
+    body.noConsistency = form.elements.noConsistency.checked;
+    form.querySelectorAll('.field-error').forEach((n) => { n.textContent = ''; });
     try {
-      await api.saveAccount({ plan: fd.get('plan'), accountSize: fd.get('accountSize'), type: fd.get('type') });
-      toast('Profile saved (config only)', 'good'); renderAccounts();
-    } catch (err) { toast(err.message, 'bad'); }
+      await api.addAccount(body);
+      toast('Account saved.', 'good');
+      await renderAccounts(onChanged);
+    } catch (err) {
+      const errors = err.data?.errors || {};
+      for (const [name, text] of Object.entries(errors)) { const n = $(`#err-${name}`, form); if (n) n.textContent = text; }
+      const first = Object.keys(errors)[0];
+      if (first) form.elements[first]?.focus();
+      toast(err.message, 'bad');
+    }
   });
+  return form;
+}
 
-  const ntBtn = host.querySelector('#nt-btn');
-  if (ntBtn) ntBtn.addEventListener('click', async () => {
-    const sym = host.querySelector('#nt-symbol').value;
-    const out = host.querySelector('#nt-out');
+// ---- NinjaTrader preview -------------------------------------------------------------
+function ninjaPreview(connection) {
+  const out = el('div', {});
+  const pick = el('select', { 'aria-label': 'Contract to preview' }, ['MNQ', 'NQ', 'MES', 'ES'].map((s) => el('option', {}, s)));
+  const show = async () => {
     try {
-      const p = await api.ninjaPreview(sym);
-      out.innerHTML = `
-        <div class="nt-contract">${badge('FRONT-MONTH', 'real')} <strong>${p.contract.ninjaSymbol}</strong>
-          (${p.contract.shortCode}) · expires ${p.contract.expiry} · rolls ${p.contract.rollDate}
-          (${p.contract.daysToRoll}d)</div>
-        <p class="nt-caveat">${p.contract.caveat}</p>
-        <pre class="nt-oif">${p.oifText.replace(/</g, '&lt;')}</pre>
-        <p class="muted">${p.note}</p>`;
-    } catch (e) { out.innerHTML = `<p class="muted">Preview failed: ${e.message}</p>`; }
-  });
+      const p = await api.ninjaPreview(pick.value);
+      out.replaceChildren(
+        el('p', { class: 'nt-contract' }, [el('strong', {}, p.contract.ninjaSymbol), ` (${p.contract.shortCode}), expires ${p.contract.expiry}, rolls ${p.contract.rollDate}`]),
+        el('pre', { class: 'nt-oif' }, p.oifText));
+    } catch (e) { out.replaceChildren(el('p', { class: 'muted' }, e.message)); }
+  };
+  return [
+    el('ul', { class: 'rule-list' }, connection.points.map((p) => el('li', {}, p))),
+    el('div', { class: 'form-row' }, [pick, el('button', { class: 'btn btn-sm', onclick: show }, 'Preview an order (nothing is sent)')]),
+    out,
+  ];
+}
+
+// ---- Panel -----------------------------------------------------------------------------
+export async function renderAccounts(changed = onChanged) {
+  onChanged = changed;
+  const host = $('#accounts-panel');
+  let data, status;
+  try { [data, status] = await Promise.all([api.accounts(), api.rulesStatus()]); }
+  catch (e) { host.replaceChildren(el('p', { class: 'muted' }, `Accounts unavailable: ${e.message}`)); return; }
+
+  host.replaceChildren(...[
+    el('div', { class: 'acct-layout' }, [
+      el('div', {}, [
+        el('div', { class: 'acct-cards' }, data.accounts.map(accountCard)),
+        isAdmin() ? el('details', { class: 'add-account' }, [el('summary', {}, 'Add a challenge or live account'), accountForm()]) : null,
+      ]),
+      el('div', {}, [
+        el('h3', { class: 'section-label' }, 'Where the demo stands on each rule'),
+        ...(status.ok ? ruleRows(status) : [el('p', { class: 'muted' }, 'No active account.')]),
+        isAdmin() ? el('button', { class: 'btn btn-sm btn-ghost restart', onclick: () => {
+          if (confirm('Restart the demo balance? Past trades stay in the records but stop counting.')) act(api.restartPractice, 'Practice restarted.');
+        } }, 'Restart practice') : null,
+      ]),
+    ]),
+    el('details', {}, [el('summary', {}, 'NinjaTrader connection: not connected'), ...ninjaPreview(data.connection)]),
+  ]);
 }

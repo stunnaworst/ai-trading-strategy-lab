@@ -1,45 +1,40 @@
 // =============================================================================
-//  Agent 9 — Trade Execution & Monitoring (DEMO)
-//  In Phase 1 this agent only PREPARES execution: it reports what it WOULD do
-//  for the top-ranked strategy and confirms the risk engine is armed. Actual
-//  demo orders are placed ONLY after explicit user approval (the Approval Gate
-//  in routes/deploy.js), never automatically — honoring the approval rule.
+//  Agent — Trade Execution & Monitoring (DEMO)
+//  Only PREPARES a plan for the top-ranked strategy. An order is created after
+//  the admin approves it, when every check runs again (services/demoTrading.js).
 // =============================================================================
 import { canTrade, sizePosition } from '../risk/riskManager.js';
+import { riskBudget, contractRoom } from '../risk/propRules.js';
 
 export const meta = { id: 'execution', name: 'Trade Execution & Monitoring', emoji: '🚦' };
 
 export function run(ctx) {
   const top = ctx.ranking?.[0];
-  const bt = ctx.backtests?.find((b) => b.id === top?.id);
+  const cand = ctx.candidates?.find((c) => c.id === top?.id);
   const price = ctx.indicators?.latest?.price;
   const atrValue = ctx.indicators?.atrValue;
-
   const gate = canTrade();
+
   let plan = null;
-  if (top && price && atrValue) {
-    const sizing = sizePosition({ entryPrice: price, atrValue, side: 'long' });
+  if (cand && price && atrValue) {
     plan = {
-      strategy: top.name,
-      symbol: ctx.symbol,
-      side: 'long (demo)',
-      entry: +price.toFixed(2),
-      ...sizing,
+      strategy: top.name, side: 'long (demo)',
+      ...sizePosition({
+        symbol: ctx.symbol, entryPrice: price, atrValue, tier: cand.confluence?.tier || 'none',
+        allowedRisk: riskBudget().allowedRisk, maxContracts: contractRoom(ctx.symbol),
+      }),
     };
   }
 
-  const reasoning =
-    `Prepared a DEMO execution plan for the top-ranked strategy` +
-    `${top ? ` (${top.name})` : ''}. ` +
-    `${plan ? `Would buy ~${plan.qty} units of ${ctx.symbol} @ ${plan.entry}, risking ${plan.riskAmount} ` +
-      `(2% of equity) with a stop at ${plan.stop} and take-profit at ${plan.takeProfit}. ` : ''}` +
-    `No order is placed without explicit user approval. Risk engine: ${gate.ok ? 'armed & ready' : `BLOCKED (${gate.reason})`}.`;
-
+  const planText = !plan ? ''
+    : plan.qty > 0
+      ? `It would buy ${plan.qty} ${ctx.symbol} near ${plan.entry}, risking $${plan.riskAmount}, stop ${plan.stop}, target ${plan.takeProfit}. `
+      : 'Its size works out to 0 contracts right now, so it cannot be traded. ';
   return {
     ...meta,
     status: 'done',
     inputs: { topStrategy: top?.name || null },
-    outputs: { plan, riskReady: gate.ok, note: 'DEMO only — awaits approval gate.' },
-    reasoning,
+    outputs: { plan, riskReady: gate.ok, note: 'DEMO only. Needs approval.' },
+    reasoning: `Prepared a demo plan for ${top?.name || 'no strategy'}. ${planText}Nothing opens without approval. ${gate.ok ? 'Risk engine ready.' : gate.reason}`,
   };
 }

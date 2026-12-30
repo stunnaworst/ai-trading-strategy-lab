@@ -1,192 +1,170 @@
 // =============================================================================
-//  trading.js (frontend) — Approval Gate modal, DEMO positions table, risk
-//  panel, kill switch, and the simulated live-tick loop.
+//  trading.js (frontend) — account strip, demo positions, kill switch and the
+//  approval gate. Every number comes from the server; nothing is worked out here.
 // =============================================================================
-import { api, $, el, fmtMoney, fmtNum, fmtPct, toast } from './api.js';
+import { api, $, el, fmtMoney, fmtPnl, fmtPrice, toast } from './api.js?v=2';
 
-let tickTimer = null;
-let currentGateStrategy = null;
+let gateStrategy = null;
 
-// ---- Risk panel + positions ------------------------------------------------
+// ---- Account strip + positions -----------------------------------------------
 export async function refreshPositions() {
   try {
     const data = await api.positions();
-    renderRiskPanel(data.risk);
-    renderPositions(data.positions);
-    return data;
-  } catch (e) { /* ignore transient */ }
+    renderStrip(data);
+    renderPositions(data);
+  } catch { /* transient: keep the last paint */ }
 }
 
-function renderRiskPanel(risk) {
-  const root = $('#risk-panel');
-  root.innerHTML = '';
-  if (risk.halted) {
-    const banner = el('div', { class: 'risk-banner' },
-      risk.killSwitch ? 'Kill switch engaged. All demo trading is halted.' :
-        `Trading halted: ${risk.haltReason}.`);
-    root.parentElement.querySelector('.risk-banner')?.remove();
-    root.before(banner);
-  } else {
-    root.parentElement.querySelector('.risk-banner')?.remove();
-  }
-  const stats = [
-    [fmtMoney(risk.equity), 'Demo equity'],
-    [fmtPct(risk.dailyPnlPct), 'Daily P&L'],
-    [`${risk.riskPerTradePct}%`, 'Risk / trade'],
-    [`ATR×${risk.atrStopMultiple}`, 'Stop distance'],
-    [`${risk.dailyLossLimitPct}%`, 'Engine loss limit'],
-    [risk.halted ? 'Halted' : 'Armed', 'Risk engine'],
+const pnlClass = (v) => (v > 0 ? 'm-good' : v < 0 ? 'm-bad' : '');
+/** A thin bar under a figure: how much of a limit is left, or a goal is done. */
+const bar = (pct, kind) => el('div', { class: `rs-bar ${kind}` }, el('i', { style: `width:${Math.max(0, Math.min(100, pct))}%` }));
+
+function renderStrip({ rules: r, risk }) {
+  const banner = $('#risk-banner');
+  banner.hidden = !r.halted;
+  const why = r.haltText || r.haltReason || 'trading is halted.';
+  banner.textContent = `No new trades: ${why}`;
+
+  const daily = r.dailyLossLimit, dd = r.trailingDrawdown, goal = r.profitTarget;
+  const left = (value, limit) => { const p = value / limit * 100; return bar(p, p < 25 ? 'low' : p < 50 ? 'mid' : 'ok'); };
+  const status = r.killSwitch ? 'Killed' : r.halted ? 'Halted' : r.lossStop.breached ? 'Done for today' : !r.session.open ? 'Closed' : 'Ready';
+  const cells = [
+    ['Demo balance', fmtMoney(r.netLiq), '', null],
+    ['Today', fmtPnl(daily.dayPnl), pnlClass(daily.dayPnl), null],
+    ['Daily loss left', fmtMoney(daily.remaining), '', left(daily.remaining, daily.limit)],
+    ['Drawdown room', fmtMoney(dd.cushion), '', left(dd.cushion, dd.limit)],
+    goal ? ['Profit target', `${fmtMoney(goal.profit)} of ${fmtMoney(goal.target)}`, 'rs-small', bar(goal.pct, 'goal')]
+      : ['Profit target', 'None', '', null],
+    ['Risk engine', status, r.halted || r.lossStop.breached ? 'm-bad' : r.session.open ? 'm-good' : '', null],
   ];
-  for (const [v, l] of stats) {
-    root.append(el('div', { class: `risk-stat ${l === 'Risk engine' && risk.halted ? 'risk-halted' : ''}` }, [
-      el('div', { class: `rs-val ${l === 'Daily P&L' ? (risk.dailyPnlPct > 0 ? 'm-good' : risk.dailyPnlPct < 0 ? 'm-bad' : '') : ''}` }, v),
-      el('div', { class: 'rs-label' }, l),
-    ]));
-  }
+  $('#risk-panel').replaceChildren(...cells.map(([label, value, cls, extra]) =>
+    el('div', { class: 'risk-stat' }, [
+      el('div', { class: 'rs-label' }, label),
+      el('div', { class: `rs-val ${cls}` }, value),
+      extra,
+    ])));
+  $('#kill-btn').disabled = risk.killSwitch;
+  $('#rearm-btn').hidden = !risk.killSwitch;
 }
 
-function renderPositions(positions) {
+// 'stop-loss' -> 'Stop loss'
+const reason = (r) => String(r || 'closed').replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+function renderPositions({ positions, pending, earlierTrades }) {
   const tbody = $('#positions-table tbody');
-  tbody.innerHTML = '';
-  if (!positions.length) {
-    tbody.append(el('tr', {}, el('td', { colspan: '9', class: 'empty' },
-      'No demo positions yet. Approve a strategy to deploy.')));
-    return;
-  }
+  const cell = (text, cls = '') => el('td', { class: cls }, text);
+  const rows = pending.map((o) => el('tr', {}, [
+    cell(o.symbol), cell('long'), cell(String(o.qty)), cell('—'), cell('—'), cell('—'), cell('—'), cell('—'),
+    cell('Waiting for next bar', 'pos-open'),
+  ]));
   for (const p of positions.slice().reverse()) {
-    const pnl = p.status === 'open' ? p.unrealizedPnl : p.pnl;
-    tbody.append(el('tr', {}, [
-      el('td', {}, p.symbol),
-      el('td', {}, p.side),
-      el('td', {}, fmtNum(p.qty, 3)),
-      el('td', {}, fmtNum(p.entry)),
-      el('td', {}, fmtNum(p.stop)),
-      el('td', {}, fmtNum(p.takeProfit)),
-      el('td', {}, p.lastPrice ? fmtNum(p.lastPrice) : (p.exit ? fmtNum(p.exit) : '—')),
-      el('td', { class: pnl > 0 ? 'm-good' : pnl < 0 ? 'm-bad' : '' }, pnl == null ? '—' : fmtMoney(pnl)),
-      el('td', { class: p.status === 'open' ? 'pos-open' : 'pos-closed' },
-        p.status === 'open' ? 'OPEN' : (p.closeReason || 'closed')),
+    const open = p.status === 'open';
+    const pnl = open ? p.unrealizedPnl : p.pnl;
+    rows.push(el('tr', {}, [
+      cell(p.symbol), cell(p.side), cell(String(p.qty)), cell(fmtPrice(p.entry)), cell(fmtPrice(p.stop)),
+      cell(fmtPrice(p.takeProfit)), cell(fmtPrice(open ? p.lastPrice : p.exit)),
+      cell(fmtPnl(pnl), pnlClass(pnl)), cell(open ? 'Open' : reason(p.closeReason), open ? 'pos-open' : 'pos-closed'),
     ]));
   }
+  if (!rows.length) rows.push(el('tr', {}, el('td', { colspan: '9', class: 'empty' }, 'No demo trades yet.')));
+  tbody.replaceChildren(...rows);
+  $('#earlier-trades').textContent = earlierTrades
+    ? `${earlierTrades} older trade${earlierTrades === 1 ? '' : 's'} on generated prices ${earlierTrades === 1 ? 'is' : 'are'} kept in the records but not counted here.` : '';
 }
 
-// ---- Live tick loop (simulated DEMO feed) ----------------------------------
-export function startTickLoop() {
-  if (tickTimer) return;
-  tickTimer = setInterval(async () => {
-    try {
-      await api.tick();
-      await refreshPositions();
-    } catch { /* ignore */ }
-  }, 1500);
-}
-export function stopTickLoop() { clearInterval(tickTimer); tickTimer = null; }
-
-// ---- Kill switch / reset ---------------------------------------------------
+// ---- Kill switch (admin) -------------------------------------------------------
 export function wireRiskButtons(onChange) {
-  $('#kill-btn').addEventListener('click', async () => {
-    const r = await api.kill();
-    toast(`Kill switch engaged — ${r.closed} position(s) closed.`, 'bad');
-    await refreshPositions();
-    onChange?.();
+  const act = (id, call, message) => $(id).addEventListener('click', async () => {
+    try { toast(message(await call()), id === '#kill-btn' ? 'bad' : 'good'); } catch (e) { toast(e.message, 'bad'); }
+    onChange();
   });
-  $('#reset-risk-btn').addEventListener('click', async () => {
-    await api.resetRisk();
-    toast('Risk controls re-armed.', 'good');
-    await refreshPositions();
-    onChange?.();
-  });
+  act('#kill-btn', api.kill, (r) => `Kill switch on. ${r.closed ?? 0} position(s) closed.`);
+  act('#rearm-btn', api.rearm, () => 'Kill switch cleared. Any other limit that was hit still applies.');
 }
 
-// ---- Approval Gate modal ---------------------------------------------------
-export function wireGate(onDeployed) {
+// ---- Approval gate (admin) -----------------------------------------------------
+export function wireGate(onDone) {
   const modal = $('#gate-modal');
-  const close = () => { modal.hidden = true; currentGateStrategy = null; };
-
+  const close = () => { modal.hidden = true; gateStrategy = null; };
   modal.querySelectorAll('[data-close]').forEach((n) => n.addEventListener('click', close));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden) close(); });
 
   $('#gate-reject').addEventListener('click', async () => {
-    if (!currentGateStrategy) return;
-    await api.reject(currentGateStrategy, 'User rejected at gate');
-    toast('Deployment rejected (logged to audit).');
-    close();
-    onDeployed?.();
+    if (!gateStrategy) return;
+    try { await api.reject(gateStrategy, 'Rejected at the gate'); toast('Rejected. It is in the audit trail.'); close(); }
+    catch (e) { toast(e.message, 'bad'); }
+    onDone();
   });
-
   $('#gate-approve').addEventListener('click', async () => {
-    if (!currentGateStrategy) return;
+    if (!gateStrategy) return;
+    $('#gate-approve').disabled = true; // one click, one order
     try {
-      const r = await api.approve(currentGateStrategy, 'Zachary');
-      toast(`Approved & deployed "${r.deployment.strategyName}" to DEMO.`, 'good');
+      await api.approve(gateStrategy);
+      toast('Approved. The demo order fills on the next 1-minute bar.', 'good');
       close();
-      startTickLoop();
-      onDeployed?.();
-    } catch (e) {
-      toast(`Deploy blocked: ${e.message}`, 'bad');
-    }
+      onDone();
+    } catch (e) { toast(`Blocked: ${e.message}`, 'bad'); openGate(gateStrategy); }
   });
 }
 
-/** Open the gate for a strategy: fetch summary + risk checks + votes first. */
-export async function openGate(strategyId) {
-  const modal = $('#gate-modal');
-  const body = $('#gate-body');
-  body.innerHTML = '<p class="hint">Loading gate…</p>';
-  modal.hidden = false;
-  currentGateStrategy = strategyId;
+const section = (title, rows) => el('div', { class: 'gate-section' }, [el('h4', {}, title), ...rows]);
+const row = (k, v, cls = '') => el('div', { class: `gate-row ${cls}` }, [el('span', {}, k), el('strong', {}, String(v))]);
+const points = (n) => `${fmtPrice(n)} pts`;
 
+/** The sizing sum, line by line, so it can be checked by hand. */
+function sizingRows({ sizing: z, specCheck, summary }) {
+  if (!z) return [el('p', { class: 'hint' }, 'No size was worked out, because this setup is not tradable right now.')];
+  const spec = specCheck
+    ? specCheck.ok ? `$${specCheck.pointValue} per point, tick ${specCheck.tickSize}. Matches the lab.` : `$${specCheck.pointValue} per point. Does NOT match the lab.`
+    : 'Not received yet';
+  return [
+    row('Entry (last price)', fmtPrice(z.entry)),
+    row('Stop', `${fmtPrice(z.stop)} (${points(z.stopDistance)} away)`),
+    row('Target', `${fmtPrice(z.takeProfit)} (${points(z.targetDistance)} away)`),
+    row('Risk per contract', `(${fmtPrice(z.stopDistance)} + ${z.slippage} slippage) × $${z.pointValue} = ${fmtMoney(z.riskPerContract, 2)}`),
+    row('Budget for this trade', `${fmtMoney(z.riskBudget)}${z.tier === 'half' ? ' (half size, weaker setup)' : ''}`),
+    row('Size', `${z.qty} ${summary.symbol}${z.cappedBy === 'contract limit' ? ' (held back by the contract limit)' : ''}`, 'gate-total'),
+    row('Most it should lose at the stop', fmtMoney(z.riskAmount, 2), 'gate-total'),
+    row('TradingView says', spec, specCheck && !specCheck.ok ? 'gate-bad' : ''),
+  ];
+}
+
+/** Open the gate: sizing, blocks and votes, fetched fresh each time. */
+export async function openGate(strategyId) {
+  const modal = $('#gate-modal'), body = $('#gate-body'), approve = $('#gate-approve');
+  body.innerHTML = '<p class="hint">Checking the trade...</p>';
+  approve.disabled = true;
+  modal.hidden = false;
+  gateStrategy = strategyId;
   try {
     const g = await api.gate(strategyId);
-    body.innerHTML = '';
+    if (gateStrategy !== strategyId) return; // closed or switched while loading
     const s = g.summary;
-    // Summary
-    body.append(section('Summary', [
-      row('Strategy', `${s.name} (${s.family})`),
-      row('Instrument', `${s.symbol} · ${s.dataSource}`),
-      row('Rank / risk', `#${s.rank} · ${s.riskLevel}`),
-      row('Exp. return/yr (backtest)', fmtPct(s.expectedReturnPct)),
-      row('Max drawdown (backtest)', fmtPct(s.maxDrawdownPct)),
-      row('Sharpe (backtest)', fmtNum(s.sharpe)),
-    ]));
-    if (s.overfitWarning) body.append(el('div', { class: 'overfit-warn' }, s.overfitWarning));
-
-    // Risk checks
-    const rc = g.riskChecks;
-    body.append(section('Risk checks', [
-      row('Engine', rc.halted ? `HALTED (${rc.haltReason})` : 'Armed & ready'),
-      row('Risk per trade', `${rc.riskPerTradePct}% (ATR×${rc.atrStopMultiple} stop)`),
-      row('Daily loss limit', `${rc.dailyLossLimitPct}% (current ${fmtPct(rc.dailyPnlPct)})`),
-      row('Demo equity', fmtMoney(rc.equity)),
-    ]));
-
-    // Prop-rule pre-checks (D12) — demo-enforced; informs the approval decision.
-    const pc = g.propChecks;
-    if (pc) {
-      const propRows = [
-        row('Account', pc.account ? `${pc.account.label}` : '—'),
-        row('Trailing DD cushion', pc.trailingCushion == null ? '—' : fmtMoney(pc.trailingCushion)),
-        row('Daily loss remaining', pc.dailyLossRemaining == null ? '—' : fmtMoney(pc.dailyLossRemaining)),
-      ];
-      for (const b of pc.blocks || []) propRows.push(el('div', { class: 'overfit-warn' }, `BLOCK: ${b}`));
-      for (const w of pc.warnings || []) propRows.push(el('div', { class: 'hint' }, `⚠ ${w}`));
-      body.append(section('Prop-rule pre-checks (demo-enforced)', propRows));
-    }
-
-    // Votes
-    body.append(section(`Agent votes — consensus ${g.consensus.score}% (${g.consensus.label})`,
-      g.votes.map((v) => row(v.name, `${v.vote.toUpperCase()} (${Math.round(v.confidence * 100)}%)`))));
-
-    $('#gate-approve').disabled = rc.halted;
+    const verdict = g.blocks.length
+      ? el('div', { class: 'gate-verdict is-blocked' }, [el('strong', {}, 'This trade is blocked'), el('ul', {}, g.blocks.map((b) => el('li', {}, b)))])
+      : el('div', { class: 'gate-verdict is-clear' }, el('strong', {}, `All checks passed: buy ${g.sizing?.qty ?? 0} ${s.symbol}`));
+    body.replaceChildren(
+      verdict,
+      ...g.warnings.map((w) => el('div', { class: 'warn-note' }, w)),
+      section('Position size', sizingRows(g)),
+      section('Setup', [
+        row('Setup', `#${s.rank} ${s.name}`),
+        row('Contract and timeframe', `${s.symbol}, ${s.timeframe}`),
+        row('Signal now', s.signalLong ? 'Buy' : 'None'),
+        row('Checklist', s.confluence ? `${s.confluence.score} of ${s.confluence.max}, ${s.confluence.tierLabel}` : '—'),
+        row('Prices', g.feed.note),
+      ]),
+      section('Account limits', [
+        row('Following', g.account?.label || '—'),
+        row('Daily loss left', fmtMoney(g.budget?.dailyLeft)),
+        row('Drawdown room', fmtMoney(g.budget?.drawdownLeft)),
+        row('News window', g.news.blocked ? 'Blocked' : 'Clear'),
+      ]),
+      section(`Agent votes: ${g.consensus.score}%, ${g.consensus.label}`,
+        g.votes.map((v) => row(v.name, `${v.vote[0].toUpperCase()}${v.vote.slice(1)}, ${Math.round(v.confidence * 100)}% sure`))),
+    );
+    approve.disabled = g.blocks.length > 0;
   } catch (e) {
-    body.innerHTML = `<p class="research-status err">Could not open gate: ${e.message}</p>`;
+    body.replaceChildren(el('p', { class: 'research-status err' }, `Could not open the gate: ${e.message}`));
   }
-}
-
-function section(title, rows) {
-  return el('div', { class: 'gate-section' }, [el('h4', {}, title), ...rows]);
-}
-function row(k, v) {
-  return el('div', { style: 'display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:3px 0;border-bottom:1px solid var(--border-soft)' },
-    [el('span', { style: 'color:var(--text-muted)' }, k), el('strong', {}, String(v))]);
 }

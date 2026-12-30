@@ -6,78 +6,68 @@
 async function jsonFetch(url, opts = {}) {
   const res = await fetch(url, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status; err.data = data; // callers can show field errors
+    throw err;
+  }
   return data;
 }
 
+const post = (url, body) => jsonFetch(url, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+});
+
 export const api = {
   universe: () => jsonFetch('/api/universe'),
-  ohlcv: (symbol, timeframe) => jsonFetch(`/api/ohlcv?symbol=${symbol}&timeframe=${timeframe}`),
-  runPipeline: (symbol, timeframe) =>
-    jsonFetch('/api/pipeline/run', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbol, timeframe }),
-    }),
+
+  // ---- Admin sign-in ----
+  me: () => jsonFetch('/api/admin/me'),
+  login: (password) => post('/api/admin/login', { password }),
+  logout: () => post('/api/admin/logout'),
+  changePassword: (current, next) => post('/api/admin/password', { current, next }),
+
+  // ---- TradingView feed ----
+  feed: () => jsonFetch('/api/tradingview/status'),
+  feedSetup: () => jsonFetch('/api/tradingview/setup'),
+
+  // ---- Analysis run ----
+  runPipeline: (symbol, timeframe) => post('/api/pipeline/run', { symbol, timeframe }),
   lastRun: () => jsonFetch('/api/pipeline/last'),
-  gate: (strategyId) => jsonFetch(`/api/trading/gate/${strategyId}`),
-  approve: (strategyId, approvedBy) =>
-    jsonFetch('/api/trading/approve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ strategyId, approvedBy }),
-    }),
-  reject: (strategyId, reason) =>
-    jsonFetch('/api/trading/reject', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ strategyId, reason }),
-    }),
-  tick: () => jsonFetch('/api/trading/tick', { method: 'POST' }),
+
+  // ---- Demo trading ----
+  gate: (strategyId) => jsonFetch(`/api/trading/gate/${encodeURIComponent(strategyId)}`),
+  approve: (strategyId) => post('/api/trading/approve', { strategyId }),
+  reject: (strategyId, reason) => post('/api/trading/reject', { strategyId, reason }),
   positions: () => jsonFetch('/api/trading/positions'),
-  risk: () => jsonFetch('/api/risk'),
-  kill: () => jsonFetch('/api/risk/kill', { method: 'POST' }),
-  resetRisk: () => jsonFetch('/api/risk/reset', { method: 'POST' }),
+  kill: () => post('/api/risk/kill'),
+  rearm: () => post('/api/risk/reset'),
   audit: (newestFirst = true, limit = 300) => jsonFetch(`/api/audit?newestFirst=${newestFirst}&limit=${limit}`),
-  researchLink: (url) =>
-    jsonFetch('/api/research/link', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
-    }),
-  researchClear: () => jsonFetch('/api/research/clear', { method: 'POST' }),
 
-  // ---- Market context (clock / breadth / macro / KB / watch loop) ----
-  clock: () => jsonFetch('/api/market/clock'),
-  internals: () => jsonFetch('/api/market/internals'),
-  macro: () => jsonFetch('/api/market/macro'),
-  kbManifest: () => jsonFetch('/api/market/kb/manifest'),
-  watch: () => jsonFetch('/api/market/watch'),
-
-  // ---- Agent ecosystem (coordination fabric — read-only, inform-only) ----
-  agentsState: (since, limit = 40) =>
-    jsonFetch(`/api/agents/state?${since != null ? `since=${since}&` : ''}limit=${limit}`),
-
-  // ---- Accounts & prop rules (D9–D12) ----
-  accounts: () => jsonFetch('/api/accounts'),
-  accountPresets: () => jsonFetch('/api/accounts/presets'),
-  saveAccount: (profile) =>
-    jsonFetch('/api/accounts', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(profile),
-    }),
-  activateAccount: (id) =>
-    jsonFetch('/api/accounts/activate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
-    }),
-  rulesStatus: () => jsonFetch('/api/accounts/rules-status'),
-  rulesReset: () => jsonFetch('/api/accounts/rules-reset', { method: 'POST' }),
-  ninjaPreview: (symbol, side = 'long') =>
-    jsonFetch(`/api/accounts/ninjatrader/preview?symbol=${encodeURIComponent(symbol)}&side=${side}`),
-  tradeify: () => jsonFetch('/api/accounts/tradeify'),
-  journalToday: () => jsonFetch('/api/journal/today'),
+  // ---- Research ----
+  researchLink: (url) => post('/api/research/link', { url }),
+  researchClear: () => post('/api/research/clear'),
   researchUpload: (file) => {
     const fd = new FormData();
     fd.append('paper', file);
     return jsonFetch('/api/research/upload', { method: 'POST', body: fd });
   },
+
+  // ---- Market context ----
+  clock: () => jsonFetch('/api/market/clock'),
+  watch: () => jsonFetch('/api/market/watch'),
+  agentsState: (since, limit = 40) =>
+    jsonFetch(`/api/agents/state?${since != null ? `since=${since}&` : ''}limit=${limit}`),
+
+  // ---- Accounts + rules ----
+  accounts: () => jsonFetch('/api/accounts'),
+  addAccount: (rules) => post('/api/accounts', rules),
+  activateAccount: (id) => post('/api/accounts/activate', { id }),
+  removeAccount: (id) => post('/api/accounts/remove', { id }),
+  restartPractice: () => post('/api/accounts/restart-practice'),
+  rulesStatus: () => jsonFetch('/api/accounts/rules-status'),
+  ninjaPreview: (symbol) => jsonFetch(`/api/accounts/ninjatrader/preview?symbol=${encodeURIComponent(symbol)}`),
+  journalToday: () => jsonFetch('/api/journal/today'),
 };
 
 // ---- Small DOM / format helpers ----
@@ -101,7 +91,9 @@ export function el(tag, attrs = {}, children = []) {
 
 export const fmtPct = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(2)}%`);
 export const fmtNum = (v, d = 2) => (v == null ? '—' : Number(v).toFixed(d));
-export const fmtMoney = (v) => (v == null ? '—' : `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
+export const fmtMoney = (v, d = 0) => (v == null ? '—' : `${v < 0 ? '-' : ''}$${Math.abs(Number(v)).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: 2 })}`);
+export const fmtPnl = (v) => (v == null ? '—' : `${v > 0 ? '+' : ''}${fmtMoney(v)}`);
+export const fmtPrice = (v) => (v == null ? '—' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const fmtTime = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour12: false });
 
 let toastTimer;

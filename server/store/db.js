@@ -61,7 +61,7 @@ db.exec(`
     strategy_id   TEXT NOT NULL,
     strategy_name TEXT,
     symbol        TEXT,
-    data_source   TEXT,                     -- synthetic (no real price feed wired; Yahoo removed)
+    data_source   TEXT,                     -- tradingview (older rows: synthetic)
     approved_by   TEXT,
     approved_at   TEXT,                     -- ISO timestamp
     status        TEXT                      -- live-demo / blocked / closed
@@ -273,12 +273,8 @@ db.exec(`
     label       TEXT                        -- human-readable honesty label
   );
 
-  -- historical_bars: REAL user-uploaded OHLCV history (via the CSV loader) for
-  -- ES/NQ/MES/MNQ etc. These are the ONLY bars in the system that may carry
-  -- data_source='historical_csv' (REAL). One row per (symbol, timeframe, bar
-  -- time); re-uploading the same bar upserts it. Kept separate from synthetic
-  -- bars (which are generated on the fly, never stored) so the two can NEVER be
-  -- confused — a backtest reads REAL bars from here only when they exist.
+  -- historical_bars: from the old CSV loader. No longer used; kept so an
+  -- existing database is never altered destructively.
   CREATE TABLE IF NOT EXISTS historical_bars (
     symbol     TEXT NOT NULL,              -- e.g. 'MES'
     timeframe  TEXT NOT NULL,              -- 'daily' | 'hourly' | 'minute'
@@ -292,7 +288,29 @@ db.exec(`
     loaded_at  TEXT NOT NULL,              -- ISO time this bar was ingested
     PRIMARY KEY (symbol, timeframe, t)
   );
+
+  -- tv_bars: 1-minute futures bars received from the owner's TradingView alert.
+  -- The only price source for the demo. t = bar OPEN time (epoch ms, UTC).
+  CREATE TABLE IF NOT EXISTS tv_bars (
+    symbol      TEXT NOT NULL,
+    t           INTEGER NOT NULL,
+    open        REAL NOT NULL,
+    high        REAL NOT NULL,
+    low         REAL NOT NULL,
+    close       REAL NOT NULL,
+    volume      REAL,
+    received_at INTEGER NOT NULL,
+    PRIMARY KEY (symbol, t)
+  );
 `);
+
+// Futures columns on positions (older databases do not have them yet).
+{
+  const have = new Set(db.prepare('PRAGMA table_info(positions)').all().map((c) => c.name));
+  for (const [name, type] of [['data_source', 'TEXT'], ['fill_bar_t', 'INTEGER'], ['last_price', 'REAL']]) {
+    if (!have.has(name)) db.exec(`ALTER TABLE positions ADD COLUMN ${name} ${type}`);
+  }
+}
 
 // ---------------------------------------------------------------------------
 //  Lightweight additive migrations for columns added after a table first
@@ -548,6 +566,9 @@ export function loadDeployments() {
 //  POSITIONS
 // ---------------------------------------------------------------------------
 
+const stmtPositionFeed = db.prepare(
+  'UPDATE positions SET data_source = ?, fill_bar_t = ?, last_price = ? WHERE id = ?');
+
 /** Insert or update a position (keyed by its string id). */
 export function savePosition(p) {
   stmtUpsertPosition.run({
@@ -570,6 +591,7 @@ export function savePosition(p) {
     close_reason: p.closeReason ?? null,
     demo: p.demo === false ? 0 : 1,
   });
+  stmtPositionFeed.run(p.dataSource ?? null, p.fillBarT ?? null, p.lastPrice ?? null, p.id);
 }
 
 /** Load all positions as in-app objects (camelCase). */
@@ -593,6 +615,9 @@ export function loadPositions() {
     closedAt: r.closed_at ?? undefined,
     closeReason: r.close_reason ?? undefined,
     demo: r.demo === 1,
+    dataSource: r.data_source ?? null,
+    fillBarT: r.fill_bar_t ?? null,
+    lastPrice: r.last_price ?? undefined,
   }));
 }
 
@@ -1057,113 +1082,6 @@ export function countAgentMessages() {
   return stmtCountAgentMessages.get().n;
 }
 
-// ===========================================================================
-//  historical_bars — REAL user-uploaded OHLCV history (CSV loader).
-//  These are the ONLY stored bars and the ONLY ones that may be labelled REAL
-//  (data_source='historical_csv'). Synthetic bars are generated on the fly and
-//  never written here, so the two can never be confused.
-// ===========================================================================
-const stmtUpsertHistoricalBar = db.prepare(`
-  INSERT INTO historical_bars (symbol, timeframe, t, open, high, low, close, volume, source, loaded_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  ON CONFLICT(symbol, timeframe, t) DO UPDATE SET
-    open = excluded.open,
-    high = excluded.high,
-    low = excluded.low,
-    close = excluded.close,
-    volume = excluded.volume,
-    source = excluded.source,
-    loaded_at = excluded.loaded_at
-`);
-const stmtCountHistoricalAll = db.prepare(`SELECT COUNT(*) AS n FROM historical_bars`);
-const stmtCountHistoricalSym = db.prepare(
-  `SELECT COUNT(*) AS n FROM historical_bars WHERE symbol = ? AND timeframe = ?`);
-const stmtHistoricalSummary = db.prepare(`
-  SELECT symbol, timeframe, COUNT(*) AS bars,
-         MIN(t) AS firstT, MAX(t) AS lastT, MAX(loaded_at) AS loadedAt
-  FROM historical_bars
-  GROUP BY symbol, timeframe
-  ORDER BY symbol ASC, timeframe ASC
-`);
-
-/**
- * Upsert an array of validated OHLCV bars for one (symbol, timeframe) in a single
- * durable transaction. Bars must be pre-validated ({ t, open, high, low, close,
- * volume? }). Returns the number of bars written. IDEMPOTENT per (symbol,tf,t).
- */
-export function upsertHistoricalBars(symbol, timeframe, bars = [], source = null) {
-  const sym = String(symbol).trim().toUpperCase();
-  const tf = String(timeframe).trim().toLowerCase();
-  const loadedAt = new Date().toISOString();
-  db.exec('BEGIN');
-  try {
-    for (const b of bars) {
-      stmtUpsertHistoricalBar.run(
-        sym, tf, Number(b.t),
-        Number(b.open), Number(b.high), Number(b.low), Number(b.close),
-        b.volume == null ? null : Number(b.volume),
-        source == null ? null : String(source),
-        loadedAt,
-      );
-    }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-  return bars.length;
-}
-
-/**
- * Load stored REAL bars for a (symbol, timeframe), oldest-first. Options:
- *   from / to — inclusive epoch-ms bounds (optional)
- *   limit     — keep only the most recent N (applied after ordering)
- * Returns [] when none exist (caller then falls back to synthetic).
- */
-export function loadHistoricalBars(symbol, timeframe, { from, to, limit } = {}) {
-  const sym = String(symbol).trim().toUpperCase();
-  const tf = String(timeframe).trim().toLowerCase();
-  const where = ['symbol = ?', 'timeframe = ?'];
-  const params = [sym, tf];
-  if (from != null) { where.push('t >= ?'); params.push(Number(from)); }
-  if (to != null) { where.push('t <= ?'); params.push(Number(to)); }
-  let sql = `SELECT t, open, high, low, close, volume, source FROM historical_bars`
-    + ` WHERE ${where.join(' AND ')} ORDER BY t ASC`;
-  let rows = db.prepare(sql).all(...params);
-  if (limit != null && rows.length > Number(limit)) {
-    rows = rows.slice(rows.length - Number(limit));
-  }
-  return rows.map((r) => ({
-    t: r.t, open: r.open, high: r.high, low: r.low, close: r.close,
-    volume: r.volume, source: r.source,
-  }));
-}
-
-/** Count stored REAL bars (whole table, or one symbol+timeframe). */
-export function countHistoricalBars(symbol, timeframe) {
-  if (symbol && timeframe) {
-    return stmtCountHistoricalSym.get(
-      String(symbol).trim().toUpperCase(), String(timeframe).trim().toLowerCase()).n;
-  }
-  return stmtCountHistoricalAll.get().n;
-}
-
-/** Per (symbol, timeframe) summary of stored REAL bars for the UI/API. */
-export function historicalSummary() {
-  return stmtHistoricalSummary.all().map((r) => ({
-    symbol: r.symbol,
-    timeframe: r.timeframe,
-    bars: r.bars,
-    firstT: r.firstT,
-    lastT: r.lastT,
-    first: r.firstT ? new Date(r.firstT).toISOString() : null,
-    last: r.lastT ? new Date(r.lastT).toISOString() : null,
-    loadedAt: r.loadedAt,
-    dataSource: 'historical_csv',
-    label: 'REAL — user-supplied CSV',
-  }));
-}
-
 // ---- tiny internal helpers -------------------------------------------------
 function num(v) {
   return v == null || Number.isNaN(v) ? null : Number(v);
@@ -1171,3 +1089,41 @@ function num(v) {
 function safeParse(s) {
   try { return JSON.parse(s); } catch { return {}; }
 }
+
+// ---------------------------------------------------------------------------
+//  TRADINGVIEW BARS
+// ---------------------------------------------------------------------------
+const stmtTvUpsert = db.prepare(`
+  INSERT INTO tv_bars (symbol, t, open, high, low, close, volume, received_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(symbol, t) DO UPDATE SET
+    open = excluded.open, high = excluded.high, low = excluded.low,
+    close = excluded.close, volume = excluded.volume, received_at = excluded.received_at
+  WHERE open <> excluded.open OR high <> excluded.high OR low <> excluded.low
+     OR close <> excluded.close`);
+const stmtTvSelect = db.prepare(
+  'SELECT t, open, high, low, close, volume FROM tv_bars WHERE symbol = ? ORDER BY t DESC LIMIT ?');
+const stmtTvPrune = db.prepare('DELETE FROM tv_bars WHERE t < ?');
+
+/**
+ * Store bars for several symbols in one transaction. Returns, per symbol, only
+ * the bars that were new or corrected, oldest first.
+ */
+export function upsertTvBars(bySymbol, receivedAt) {
+  const changed = {};
+  db.exec('BEGIN');
+  try {
+    for (const [symbol, bars] of Object.entries(bySymbol)) {
+      changed[symbol] = bars.filter((b) =>
+        stmtTvUpsert.run(symbol, b.t, b.open, b.high, b.low, b.close, b.volume, receivedAt).changes > 0);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return changed;
+}
+
+/** The newest `limit` 1-minute bars for a symbol, oldest first. */
+export function loadTvBars(symbol, limit = 1600) {
+  return stmtTvSelect.all(symbol, limit).reverse().map((r) => ({ ...r }));
+}
+export function pruneTvBars(beforeMs) { return stmtTvPrune.run(beforeMs).changes; }

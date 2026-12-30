@@ -1,25 +1,26 @@
 // =============================================================================
-//  routes/data.js — Market data endpoints.
+//  routes/data.js — what can be traded, and the bars behind it.
 // =============================================================================
 import { Router } from 'express';
 import { getOHLCV } from '../services/dataService.js';
-import { UNIVERSE, PRIMARY_FOCUS } from '../config.js';
+import { requireAdmin } from '../services/admin.js';
+import { TRADEABLE } from '../services/contracts.js';
+import { PRIMARY_FOCUS, TRADINGVIEW } from '../config.js';
 
 export const dataRouter = Router();
 
-/** GET /api/universe — the instruments available in Phase 1. */
+/** GET /api/universe — the four contracts and the timeframes on offer. */
 dataRouter.get('/universe', (_req, res) => {
-  res.json({ universe: UNIVERSE, focus: PRIMARY_FOCUS }); // focus = UI default
+  res.json({
+    universe: TRADEABLE, focus: PRIMARY_FOCUS,
+    timeframes: Object.keys(TRADINGVIEW.timeframes), defaultTimeframe: TRADINGVIEW.defaultTimeframe,
+  });
 });
 
-/** GET /api/ohlcv?symbol=AAPL&timeframe=daily — raw OHLCV with dataSource label. */
-dataRouter.get('/ohlcv', async (req, res) => {
-  const symbol = String(req.query.symbol || 'MNQ').toUpperCase();
-  const timeframe = req.query.timeframe === 'hourly' ? 'hourly' : 'daily';
+/** GET /api/ohlcv?symbol=MNQ&timeframe=5m — finished bars (admin only). */
+dataRouter.get('/ohlcv', requireAdmin, async (req, res, next) => {
   try {
-    const payload = await getOHLCV(symbol, timeframe);
-    res.json(payload);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+    const symbol = String(req.query.symbol || PRIMARY_FOCUS).toUpperCase();
+    res.json(await getOHLCV(symbol, String(req.query.timeframe || TRADINGVIEW.defaultTimeframe)));
+  } catch (e) { next(e); }
 });

@@ -2,7 +2,7 @@
 //  watchLoop.js — the "constantly watching" background loop (B6).
 //
 //  A single setInterval-style loop that periodically refreshes the market read
-//  (session clock, DEMO breadth internals, macro cross-asset + mega-cap news)
+//  (session clock, whether NQ and ES agree, macro and news windows)
 //  and keeps a "Live Watch" snapshot the UI polls. Cadence adapts to the ET
 //  session: brisk while PRE-MARKET / OPEN, slower AFTER-HOURS, and a lazy
 //  heartbeat while CLOSED (so we don't hammer data sources overnight).
@@ -19,7 +19,7 @@ import { getSession } from './marketClock.js';
 import { computeInternals } from './internals.js';
 import { getMacroContext } from './macro.js';
 import { audit } from '../store/audit.js';
-import { enforceFlatten } from '../risk/propRules.js';
+import { housekeeping } from './demoTrading.js';
 import { evaluateNewsGuard, auditNewsGuardTransition, refreshNewsCalendar } from './newsGuard.js';
 import { buildDecisionSupport } from './decisionSupport.js';
 import { recordObservations } from './interactionLearner.js';
@@ -32,7 +32,6 @@ const CADENCE = {
   'AFTER-HOURS': 120_000,
   CLOSED: 300_000,
 };
-const BIG_MOVE_PCT = 3; // a single mega-cap move this big is "notable"
 
 let snapshot = null;     // latest Live Watch snapshot (polled by the UI)
 let timer = null;        // current scheduled timeout
@@ -86,17 +85,9 @@ async function tick() {
   let newsGuard = null;
   try { newsGuard = evaluateNewsGuard(); } catch (e) { newsGuard = null; }
 
-  // Prop-rule flatten: (1) inside a news-guard window → flatten regardless of
-  // deadline; (2) past the account's flatten time (e.g. 16:45 ET). Audited
-  // inside enforceFlatten().
-  try {
-    const f = enforceFlatten(session, { newsGuard });
-    if (f.flattened > 0) {
-      notable.push(f.reason === 'news-guard'
-        ? `NEWS-GUARD flattened ${f.flattened} demo position(s) (inside the no-trade window, ILLUSTRATIVE calendar).`
-        : `Auto-flattened ${f.flattened} position(s) at the ${session.flattenByET} ET deadline.`);
-    }
-  } catch (e) { /* never let enforcement crash the watch loop */ }
+  // Close demo trades when the session or a news window requires it. The same
+  // check runs on its own timer and after every TradingView bar.
+  try { housekeeping(); } catch { /* never let enforcement crash the watch loop */ }
 
   // News-guard WINDOW logging → record the initial state once at startup, then
   // only on an open/close transition (so the audit log captures every window
@@ -122,7 +113,7 @@ async function tick() {
   // 2. Market-bias flip (breadth + macro).
   if (prev.marketBias && prev.marketBias !== marketBias) {
     const line = `Market bias flipped: ${prev.marketBias.toUpperCase()} → ${marketBias.toUpperCase()} `
-      + `(breadth ${internals.bias} [DEMO proxy], macro ${macro.riskTilt}).`;
+      + `(${internals.breadthLabel} Macro ${macro.riskTilt}).`;
     notable.push(line);
     audit('watch', line, { from: prev.marketBias, to: marketBias }, 'watch');
   }
@@ -137,13 +128,7 @@ async function tick() {
       audit('watch', line, { symbol: sym, changePct: cap?.changePct, source: cap?.source }, 'watch');
     }
   }
-  // 4. Any very large single mega-cap move.
-  for (const cap of macro.megaCaps || []) {
-    if (cap.changePct != null && Math.abs(cap.changePct) >= BIG_MOVE_PCT && !prev.flagged.has(cap.symbol)) {
-      // (only audit once; the flagged-set above dedupes most, this catches >3% specifically)
-    }
-  }
-  // 5. Approaching high-impact window (<=30 min) — audit on first detection.
+  // 4. Approaching high-impact window (<=30 min) — audit on first detection.
   const next = macro.calendar?.nextHighImpact;
   if (next && next.minutesAway <= 30 && prev.tilt !== 'news-window') {
     const line = `High-impact window approaching: ${next.label} in ~${next.minutesAway} min.`;
@@ -177,11 +162,10 @@ async function tick() {
     breadth: {
       bias: internals.bias,
       label: internals.breadthLabel,
-      addProxy: internals.addProxy,
-      voldProxyM: internals.voldProxyM,
-      tickProxy: internals.tickProxy,
+      nq: internals.nq,
+      es: internals.es,
       confirming: internals.confirming,
-      dataSource: internals.dataSource,          // real-proxy / synthetic-proxy
+      dataSource: internals.dataSource,          // tradingview | none
       note: internals.note,
     },
     macro: {
@@ -223,17 +207,15 @@ async function tick() {
     notable,
   };
 
-  // --- Phase 2: record observed cross-input co-moves (fail-safe) -----------
-  // Writes ≤1 row per seeded edge per trading day. Records from REAL readings
-  // when a feed exists AND (per user directive) from SYNTHETIC readings too —
-  // each row tagged with its data_source so the two stay distinguishable.
+  // --- Record how related instruments moved today (fail-safe) --------------
+  // At most one row per pair per day, from real readings only.
   // Never throws into the loop; silent on no-op.
   try {
     const rec = await recordObservations(snapshot);
     if (rec && rec.recorded > 0) {
       audit('watch', `Cross-input learning: recorded ${rec.recorded} observed co-move(s) `
-        + `for ${rec.day} (${rec.dataSource || 'synthetic'}).`,
-        { recorded: rec.recorded, day: rec.day, dataSource: rec.dataSource }, 'watch');
+        + `for ${rec.day}.`,
+        { recorded: rec.recorded, day: rec.day }, 'watch');
     }
   } catch { /* learning must never crash the watch loop */ }
 
@@ -267,7 +249,7 @@ export function startWatchLoop() {
     return;
   }
   running = true;
-  audit('watch', 'Watch loop started — constantly watching NASDAQ breadth, macro & session clock.', {}, 'watch');
+  audit('watch', 'Watch loop started: NQ and ES direction, macro, news windows and the session clock.', {}, 'watch');
   tick().catch(() => { /* already audited inside */ });
 }
 

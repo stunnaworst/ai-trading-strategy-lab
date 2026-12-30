@@ -19,48 +19,25 @@ export const config = {
   host: process.env.HOST || '127.0.0.1',
   env: process.env.NODE_ENV || 'production',
 
-  // NOTE: Yahoo Finance (the former key-free price endpoint) was REMOVED per
-  //       user directive ("stop using yahoo completely"). No real price feed is
-  //       wired right now — price bars are SYNTHETIC-only until one is added.
-  // NOTE: crypto (Binance) is intentionally NOT part of the Phase-1 universe.
-  //       A Binance *testnet* path returns as a FUTURE Phase-2 PAPER mode.
-
-  // Cache lifetime for fetched market data (ms). Keeps us from hammering sources.
-  cacheTtlMs: 1000 * 60 * 30, // 30 minutes
-
   // Pipeline step pacing (ms). Short but perceptible so each AI step is visible.
   pipelineStepDelayMs: 650,
 
-  // Risk controls (demo, enforced server-side).
+  // Risk controls (demo, enforced server-side in risk/).
   risk: {
-    accountEquity: 100000,        // starting demo equity (USD)
-    riskPerTradePct: 0.02,        // 2% risk per trade (FALLBACK only — used when no
-                                  // prop account is active; prop sizing overrides it)
-    // Prop-aware sizing: when a prop/demo account is active, per-trade risk is
-    // derived from that account's daily loss limit rather than a flat % of equity.
-    // Target per-trade risk = dailyLossLimit × propRiskFraction, then capped by the
-    // REMAINING daily-loss budget and the REMAINING trailing-drawdown room. 0.33 =
-    // risk ~1/3 of the daily budget per trade (≈3 full stop-outs before the day ends).
+    accountEquity: 100000,        // practice balance = the 100K challenge size
+    // Per-trade risk = daily loss limit x propRiskFraction, then capped by what is
+    // left of the daily limit and of the drawdown room. 0.33 is about three full
+    // stop-outs per day at most (the two-loss stop below ends the day sooner).
     propRiskFraction: 0.33,
-    atrStopMultiple: 2.0,         // stop distance = 2 * ATR
-    atrTakeProfitMultiple: 3.0,   // take-profit = 3 * ATR (1.5 R:R)
-    dailyLossLimitPct: 0.05,      // halt demo trading at -5% daily
+    // Accounts whose firm has no daily limit still get one from the lab.
+    labDailyLossPct: 0.025,       // 2.5% of account size
+    atrStopMultiple: 2.0,         // stop distance = 2 x ATR
+    rewardToRisk: 1.5,            // take-profit distance = 1.5 x stop distance
+    minStopPct: 0.0005,           // stop never tighter than 0.05% of price (noise floor)
+    slippageTicks: 1,             // assumed slippage on entries and stop exits
+    maxRunAgeMs: 30 * 60_000,     // approve within 30 minutes of the run it came from
 
-    // --- Anti-HFT / frequency guards (owner-specified) ----------------------
-    // These are ENFORCED server-side on the DEMO book (not just reporting):
-    //  • minHoldSeconds — every demo trade must stay open at least this long
-    //    before a DISCRETIONARY exit (stop-loss / take-profit) is allowed to
-    //    close it. A trade that touches its stop/TP sooner is held until it
-    //    reaches this age, then the exit is evaluated on the next tick.
-    //    Compliance / safety flattens (flatten-by-deadline, same-trading-day
-    //    rule, news-guard, and the HARD trailing-drawdown breach) OVERRIDE this
-    //    minimum — a minimum hold must never trap the account past a hard breach.
-    //  • tradeCooldownSeconds — minimum time between demo ENTRIES. A new entry
-    //    is blocked until this many seconds have passed since the most recent
-    //    entry, so the system cannot fire off trades in rapid succession
-    //    (avoids high-frequency trading). Both are adjustable here.
-    minHoldSeconds: 11,           // each trade must be open >= 11s before a stop/TP exit
-    tradeCooldownSeconds: 60,     // >= 60s cooldown between entries (anti-HFT)
+    tradeCooldownSeconds: 60,     // at least 60s between entries (anti-HFT)
 
     // --- Two-loss daily stop (owner-specified) ------------------------------
     //  • maxLossesPerDay — if this many trades close as LOSSES in the same ET
@@ -72,15 +49,9 @@ export const config = {
     maxLossesPerDay: 2,           // stop trading for the day after 2 losing trades
   },
 
-  // Phase 2 — cross-input interaction LEARNING (observation layer).
-  // The watch loop records REAL observed co-moves between related instruments
-  // into interaction_observations (one row per seeded edge per trading day, and
-  // ONLY when BOTH instruments have a REAL reading that cycle — never synthetic).
-  // The learner aggregates these and reports a MEASURED agreement-rate vs the
-  // hand-seeded prior — but stays WARMING_UP (emits no learned number) until a
-  // pair has observations on at least `minObservationDays` distinct trading days.
-  // Distinct DAYS (not cycles) are the sample unit, so intraday autocorrelation
-  // does not inflate the sample size.
+  // How related instruments moved together. The watch loop records at most one
+  // real observation per pair per trading day; a pair reports a measured rate only
+  // after `minObservationDays` distinct days.
   learning: {
     enabled: true,
     minObservationDays: 10,   // distinct trading days before a pair graduates from WARMING_UP
@@ -89,32 +60,37 @@ export const config = {
   },
 };
 
-// Universe of instruments offered in Phase 1.
-// SCOPE: CME index futures (shifted here from NASDAQ equities per user directive —
-// the lab now targets the prop-firm / CME-futures edge, traded on a Tradeify eval
-// via a Tradovate connection). We list the four CME index families plus their
-// micro contracts.
+// Contracts the lab knows about. Only the four marked `tradeable` can be picked,
+// analysed or traded on the demo (owner's choice: NQ, MNQ, ES, MES). The others
+// stay as context for the relationship graph.
 //
-// HONESTY NOTE: NO real price feed is wired. Yahoo was removed completely per user
-// directive and no futures feed has been connected yet, so every bar returned for
-// these symbols is deterministic SYNTHETIC data (source:'none', dataSource:
-// 'synthetic') — never real market prices. The planned real feed is Tradovate
-// (free Level-1 CME data on a Tradeify account); the adapter will be built only
-// after the user signs up for an eval and provides credentials securely.
+// PRICES come from TradingView only (services/tradingview.js): 1-minute bars sent
+// by the owner's own TradingView alert. With no TradingView data there are no
+// prices, and nothing is invented to fill the gap.
 //
-// Contract spec fields (pointValue = USD per 1.00 index point; tickSize = minimum
-// price increment) are FACTUAL CME contract constants, not market data — they let
-// later risk sizing convert ticks/points to dollars honestly.
+// pointValue (USD per 1.00 index point) and tickSize are CME contract constants,
+// cross-checked against the values TradingView sends before any order is sized.
 export const UNIVERSE = [
-  { symbol: 'NQ',  label: 'E-mini Nasdaq-100 (CME)',        kind: 'future', micro: false, pointValue: 20,   tickSize: 0.25, source: 'none' },
-  { symbol: 'MNQ', label: 'Micro E-mini Nasdaq-100 (CME)',  kind: 'future', micro: true,  pointValue: 2,    tickSize: 0.25, source: 'none' },
-  { symbol: 'ES',  label: 'E-mini S&P 500 (CME)',           kind: 'future', micro: false, pointValue: 50,   tickSize: 0.25, source: 'none' },
-  { symbol: 'MES', label: 'Micro E-mini S&P 500 (CME)',     kind: 'future', micro: true,  pointValue: 5,    tickSize: 0.25, source: 'none' },
-  { symbol: 'YM',  label: 'E-mini Dow (CME)',               kind: 'future', micro: false, pointValue: 5,    tickSize: 1.0,  source: 'none' },
-  { symbol: 'MYM', label: 'Micro E-mini Dow (CME)',         kind: 'future', micro: true,  pointValue: 0.5,  tickSize: 1.0,  source: 'none' },
-  { symbol: 'RTY', label: 'E-mini Russell 2000 (CME)',      kind: 'future', micro: false, pointValue: 50,   tickSize: 0.1,  source: 'none' },
-  { symbol: 'M2K', label: 'Micro E-mini Russell 2000 (CME)', kind: 'future', micro: true, pointValue: 5,    tickSize: 0.1,  source: 'none' },
+  { symbol: 'NQ',  label: 'E-mini Nasdaq-100 (CME)',        kind: 'future', micro: false, pointValue: 20,   tickSize: 0.25, tradeable: true },
+  { symbol: 'MNQ', label: 'Micro E-mini Nasdaq-100 (CME)',  kind: 'future', micro: true,  pointValue: 2,    tickSize: 0.25, tradeable: true },
+  { symbol: 'ES',  label: 'E-mini S&P 500 (CME)',           kind: 'future', micro: false, pointValue: 50,   tickSize: 0.25, tradeable: true },
+  { symbol: 'MES', label: 'Micro E-mini S&P 500 (CME)',     kind: 'future', micro: true,  pointValue: 5,    tickSize: 0.25, tradeable: true },
+  { symbol: 'YM',  label: 'E-mini Dow (CME)',               kind: 'future', micro: false, pointValue: 5,    tickSize: 1.0,  tradeable: false },
+  { symbol: 'MYM', label: 'Micro E-mini Dow (CME)',         kind: 'future', micro: true,  pointValue: 0.5,  tickSize: 1.0,  tradeable: false },
+  { symbol: 'RTY', label: 'E-mini Russell 2000 (CME)',      kind: 'future', micro: false, pointValue: 50,   tickSize: 0.1,  tradeable: false },
+  { symbol: 'M2K', label: 'Micro E-mini Russell 2000 (CME)', kind: 'future', micro: true, pointValue: 5,    tickSize: 0.1,  tradeable: false },
 ];
+
+// TRADINGVIEW — how old a price may be before the lab stops trusting it.
+export const TRADINGVIEW = {
+  timeframes: { '1m': 1, '5m': 5, '15m': 15 }, // minutes per bar offered in the UI
+  defaultTimeframe: '5m',
+  minBars: 75,             // a run needs this many bars (SMA50 plus a 20-bar lookback)
+  messageStaleMs: 180_000, // no message for 3 minutes = feed stale, entries blocked
+  liveLagMs: 90_000,       // newest bar older than this = labelled DELAYED (still usable)
+  maxLagMs: 20 * 60_000,   // newest bar older than this = stale
+  retentionMs: 30 * 24 * 60 * 60_000,
+};
 
 // Program-wide PRIMARY FOCUS instrument — the one we actually TRADE and keep at the
 // center of the cross-input watchlist, research scaffold and scanner. Per user
@@ -191,7 +167,7 @@ export const INGESTION = {
   downAfterFailures: 3,
 
   // Retention windows (SKILL): drop normalized items older than 24h; keep raw
-  // payloads 30 days for backtest provenance.
+  // payloads 30 days for provenance.
   itemMaxAgeMs: 24 * 60 * 60_000,
   rawRetentionMs: 30 * 24 * 60 * 60_000,
 

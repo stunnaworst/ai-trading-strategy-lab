@@ -1,7 +1,7 @@
 // =============================================================================
 //  Agent 3 — Strategy Generation
 //  Produces 3–6 candidate strategies from the library, picking parameters and
-//  ordering them by what the detected regime + research suggest. Each candidate
+//  ordering them by what the detected regime suggests. Each candidate
 //  carries a plain-English rationale and links back to the research that
 //  inspired it (for the Research Map).
 // =============================================================================
@@ -20,6 +20,8 @@ export function run(ctx) {
   // Build candidate list (all families represented, then ordered by fit).
   const candidates = all.map((s) => {
     const params = { ...s.defaultParams };
+    // Is this strategy asking for a long on the newest finished bar?
+    const signal = s.signals(ctx.bars, params).at(-1) === 1 ? 'long' : 'flat';
     const regimeFit =
       (favorTrend && s.family === 'Trend') ||
       (!favorTrend && s.family === 'Mean-Reversion')
@@ -37,6 +39,7 @@ export function run(ctx) {
       bestRegime: s.bestRegime,
       worstRegime: s.worstRegime,
       regimeFit,
+      signal,
       // C7 — NASDAQ/NQ setup framing (KB 07). setupLabel drives the trend-vs-range
       // pill on the card; nqSetup names the documented intraday setup it proxies.
       setupLabel: s.setupLabel || (s.family === 'Mean-Reversion' ? 'range' : s.family === 'Breakout' ? 'breakout' : 'trend'),
@@ -57,9 +60,9 @@ export function run(ctx) {
     `Detected regime "${regime.label || (favorTrend ? 'trending' : 'range')}" → favoring ` +
     `${favorTrend ? 'TREND (ORB / 9-20 EMA pullback / momentum continuation)' : 'RANGE (VWAP/POC mean-reversion, failed-breakout fade)'} ` +
     `NASDAQ setups (KB 07). Generated ${chosen.length} candidates across ` +
-    `${new Set(chosen.map((c) => c.family)).size} families (${setupMix}), each a daily/hourly proxy for the ` +
-    `listed intraday setup. They are backtested, confluence-scored (7-point checklist), risk-checked, and ` +
-    `ranked by confidence before any demo deployment.`;
+    `${new Set(chosen.map((c) => c.family)).size} families (${setupMix}), each a simplified version of the ` +
+    `listed setup. ${chosen.filter((c) => c.signal === 'long').length} signal a long right now. They are scored on the 7-point checklist, ` +
+    `risk-checked and ranked before anything can be approved.`;
 
   return {
     ...meta,

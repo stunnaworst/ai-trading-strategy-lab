@@ -1,7 +1,7 @@
 // =============================================================================
 //  audit.js (frontend) — Renders the append-only audit trail (newest first).
 // =============================================================================
-import { api, $, el, fmtTime } from './api.js';
+import { api, $, el, fmtTime } from './api.js?v=2';
 
 export async function refreshAudit() {
   try {

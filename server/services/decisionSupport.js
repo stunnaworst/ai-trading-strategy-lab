@@ -9,21 +9,15 @@
 //  net NQ view, and ends with an explicit `tradeAllowed: 'YES'|'NO'` field plus a
 //  "not enough reliable information" state.
 //
-//  HONESTY: Yahoo Finance was REMOVED per user directive ("stop using yahoo
-//  completely"). It was the single real price/quote source, so Phase 1 now has
-//  NO real price feed — cross-asset/mega-cap readings are UNAVAILABLE and price
-//  bars are SYNTHETIC. The skill (Step 3/5) wants 2–3 independent cross-checked
-//  feeds + multi-source agreement; that is NOT available, so every field here is
-//  labelled with its true provenance and confidence is kept low. This is
-//  decision support, not financial advice, and not a real multi-source model.
+//  HONESTY: prices come from one source, the owner's TradingView feed (NQ, MNQ,
+//  ES, MES). Cross-asset and mega-cap readings have no feed and are reported as
+//  unavailable. One source cannot be cross-checked, so confidence stays low.
 // =============================================================================
 import { newsGuardStatusLine } from './newsGuard.js';
 
 const DISCLAIMER =
-  'DECISION SUPPORT ONLY — not financial advice. Phase-1 DEMO. NO real price feed '
-  + '(Yahoo removed): prices are SYNTHETIC, cross-asset/mega-caps UNAVAILABLE, econ '
-  + 'calendar ILLUSTRATIVE, breadth a DEMO proxy. No real multi-source cross-check '
-  + 'or agreement (skill Steps 3–5 require a data feed not currently wired).';
+  'Decision support only, not financial advice. Index prices come from one source '
+  + '(TradingView). Cross-asset and mega-cap readings are unavailable.';
 
 /**
  * Build the Step-6 structured decision-support object.
@@ -37,29 +31,22 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
   // --- Sources used, each labelled with its real provenance + credibility ----
   const sources = [
     {
-      name: 'Price / cross-asset feed: NONE',
-      role: 'Prices / cross-asset / mega-cap moves',
-      credibility: 'NONE — no real feed wired (Yahoo removed per user directive)',
-      note: 'Yahoo Finance was removed; no replacement is wired yet. Price bars are '
-        + 'SYNTHETIC and cross-asset/mega-cap readings are UNAVAILABLE until a real '
-        + 'feed (e.g. Alpaca/Finnhub for equities, Rithmic/Databento for futures) is added.',
+      name: 'TradingView feed (NQ, MNQ, ES, MES)',
+      role: 'Index futures prices',
+      credibility: internals.dataSource === 'tradingview' ? 'REAL' : 'NOT CONNECTED',
+      note: internals.dataSource === 'tradingview' ? internals.breadthLabel : 'No current TradingView prices.',
     },
     {
-      name: 'Built-in recurring econ calendar',
+      name: newsGuard?.calendarIsReal ? 'Forex Factory calendar' : 'Built-in recurring calendar',
       role: 'Red-folder no-trade windows (news guard)',
-      credibility: 'ILLUSTRATIVE/APPROXIMATE',
-      note: 'Not a real Forex Factory feed; approximate recurring windows only.',
-    },
-    {
-      name: 'DEMO breadth proxy ($ADD/$VOLD/$TICK)',
-      role: 'Market internals',
-      credibility: 'DEMO PROXY',
-      note: internals.note || 'Synthetic/derived breadth proxy, clearly labelled DEMO.',
+      credibility: newsGuard?.calendarIsReal ? 'REAL' : 'ILLUSTRATIVE/APPROXIMATE',
+      note: newsGuard?.calendarIsReal ? 'This week\'s published events.' : 'Approximate recurring windows only.',
     },
   ];
 
   // --- FACTS (real numbers where we actually have them) ----------------------
   const facts = [];
+  if (internals.dataSource === 'tradingview') facts.push(`${internals.breadthLabel} [TradingView]`);
   for (const c of macro.crossAsset || []) {
     if (c.source === 'REAL' && c.changePct != null) {
       facts.push(`${c.label}: ${c.changePct >= 0 ? '+' : ''}${c.changePct}% [REAL]`);
@@ -71,7 +58,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
     }
   }
   if (!facts.length) {
-    facts.push('No REAL market data available right now (live feed unreachable) — see Opinions/Illustrative. [none]');
+    facts.push('No real market data available right now. [none]');
   }
 
   // --- OPINIONS / ILLUSTRATIVE (headlines, curated narratives) ---------------
@@ -84,13 +71,13 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
   const breadthBias = internals.bias;            // bullish / bearish / neutral
   const riskTilt = macro.riskTilt;               // risk-on / risk-off / neutral
   if (breadthBias === 'bullish' && riskTilt === 'risk-off') {
-    disagreements.push('DEMO breadth proxy is bullish while macro risk tilt is risk-off — mixed signal; lower confidence.');
+    disagreements.push('NQ and ES are both up while macro risk tilt is risk-off — mixed signal; lower confidence.');
   }
   if (breadthBias === 'bearish' && riskTilt === 'risk-on') {
-    disagreements.push('DEMO breadth proxy is bearish while macro risk tilt is risk-on — mixed signal; lower confidence.');
+    disagreements.push('NQ and ES are both down while macro risk tilt is risk-on — mixed signal; lower confidence.');
   }
   if (!disagreements.length) {
-    disagreements.push('No cross-source disagreement detected — but note this is single-source, so "agreement" is weak (skill Step 5 wants independent sources).');
+    disagreements.push('No disagreement found, but there is only one price source, so that means little.');
   }
 
   // --- NET NQ VIEW (direction + 2–3 drivers) ---------------------------------
@@ -109,14 +96,14 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
     drivers.push(`10Y yield ${y10.changePct >= 0 ? '+' : ''}${y10.changePct}% (rates channel, ${y10.source})`);
   }
   if (macro.calendar?.nextHighImpact) {
-    drivers.push(`Next window: ${macro.calendar.nextHighImpact.label} in ~${macro.calendar.nextHighImpact.minutesAway} min (ILLUSTRATIVE)`);
+    drivers.push(`Next window: ${macro.calendar.nextHighImpact.label} in ~${macro.calendar.nextHighImpact.minutesAway} min`);
   }
   if (!drivers.length) drivers.push('No dominant NQ driver identified from available data.');
 
   // --- CONFIDENCE (kept low; lowered further when data is thin/conflicting) --
-  const anyRealData = !!macro.anyRealData;
+  const anyRealData = !!macro.anyRealData || internals.dataSource === 'tradingview';
   let confidence = anyRealData ? 0.4 : 0.15;      // single-source ceiling is modest
-  if (disagreements.length && !disagreements[0].startsWith('No cross-source')) confidence -= 0.1;
+  if (disagreements.length && !disagreements[0].startsWith('No disagreement')) confidence -= 0.1;
   confidence = Math.max(0.05, Math.min(0.5, +confidence.toFixed(2)));
 
   // --- NOT ENOUGH RELIABLE INFORMATION ---------------------------------------
@@ -131,8 +118,8 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
   const tradeAllowedReason = blockedByGuard
     ? `Blocked by the news guard: ${newsGuard.reason}`
     : notEnoughInfo
-      ? 'Not enough reliable information — no REAL market data available right now, so no trade is greenlit (skill Step 6).'
-      : 'News guard clear and some REAL data available. NOTE: still single-source/DEMO — treat as low-confidence support, not a signal.';
+      ? 'Not enough reliable information: no current market prices.'
+      : 'News guard clear and TradingView prices are current. One source only: low confidence, not a signal.';
 
   return {
     basis: 'STEP-6 DECISION SUPPORT',
@@ -143,11 +130,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
     facts,
     opinions,
     disagreements,
-    citations: [
-      'Prices/mega-caps/cross-asset: NO real feed wired (Yahoo removed) — SYNTHETIC/UNAVAILABLE.',
-      'News windows: built-in recurring econ calendar (ILLUSTRATIVE/APPROXIMATE).',
-      'Breadth: DEMO $ADD/$VOLD/$TICK proxy.',
-    ],
+    citations: sources.map((x) => `${x.name}: ${x.credibility}`),
     newsGuard: {
       statusLine: newsGuardStatusLine(newsGuard),
       tradeAllowed: newsGuard?.tradeAllowed ?? 'NO',
@@ -156,7 +139,7 @@ export function buildDecisionSupport({ newsGuard, macro = {}, internals = {}, se
       basis: newsGuard?.basis ?? null,
     },
     nqView: { direction, drivers, confidence },
-    agreement: 'no real price feed (Yahoo removed) — NOT multi-source agreement; no independent feeds wired.',
+    agreement: 'One price source, so nothing is cross-checked.',
     confidence,
     notEnoughInfo,
     tradeAllowed,          // explicit YES/NO, required by the skill

@@ -1,15 +1,15 @@
 // =============================================================================
-//  charts.js (frontend) — Price chart + strategy equity curve via Chart.js
-//  (vendored locally as window.Chart). Dark-themed to match the design system.
+//  charts.js (frontend) — The bars used in a run, drawn with Chart.js
+//  (vendored locally as window.Chart). Colours follow the CSS tokens.
 // =============================================================================
-import { $, el } from './api.js';
+import { $ } from './api.js?v=2';
 
 // Colours come from the CSS tokens so charts follow the theme in styles.css.
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const AX = css('--text-dim');
 const GRID = css('--border-soft');
 window.Chart.defaults.font.family = css('--font');
-let priceChart, equityChart;
+let priceChart;
 
 const baseOpts = (titleCb) => ({
   responsive: true,
@@ -25,6 +25,8 @@ const baseOpts = (titleCb) => ({
   },
 });
 
+const etLabel = (iso) => new Date(iso).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false });
+
 /** Draw/redraw the price chart from result.series {t, c}. */
 export function renderPriceChart(result) {
   const ctx = $('#price-chart');
@@ -33,9 +35,9 @@ export function renderPriceChart(result) {
   priceChart = new window.Chart(ctx, {
     type: 'line',
     data: {
-      labels: t,
+      labels: t.map(etLabel),
       datasets: [{
-        label: `${result.symbol} close (${result.dataSource})`,
+        label: `${result.symbol} ${result.timeframe} close, TradingView`,
         data: c,
         borderColor: css('--accent'),
         backgroundColor: 'rgba(116,170,255,0.07)',
@@ -43,38 +45,5 @@ export function renderPriceChart(result) {
       }],
     },
     options: baseOpts(),
-  });
-}
-
-/** Populate the equity-curve strategy selector and draw the first one. */
-export function initEquityChart(result) {
-  const sel = $('#equity-strategy');
-  sel.innerHTML = '';
-  result.strategies.forEach((s) =>
-    sel.append(el('option', { value: s.id }, `#${s.rank} ${s.name}`)));
-  sel.onchange = () => drawEquity(result, sel.value);
-  drawEquity(result, result.strategies[0]?.id);
-}
-
-function drawEquity(result, strategyId) {
-  const strat = result.strategies.find((s) => s.id === strategyId);
-  if (!strat) return;
-  const ctx = $('#equity-chart');
-  const curve = strat.equityCurve.map((v) => +(v * 100).toFixed(2)); // index 100 start
-  const labels = curve.map((_, i) => i);
-  if (equityChart) equityChart.destroy();
-  equityChart = new window.Chart(ctx, {
-    type: 'line',
-    data: {
-      labels,
-      datasets: [{
-        label: `${strat.name} — BACKTEST equity (start=100)`,
-        data: curve,
-        borderColor: css('--backtest'),
-        backgroundColor: 'rgba(176,164,245,0.07)',
-        fill: true, tension: 0.15, pointRadius: 0, borderWidth: 1.5,
-      }],
-    },
-    options: baseOpts((item) => ` Equity: ${item.formattedValue}`),
   });
 }

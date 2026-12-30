@@ -4,16 +4,13 @@
 //    - interactionLearner.learnedInteractions (the MEASURED agreement rates).
 //
 //  Per tick it publishes a labelled 'finding' summarising the learning status
-//  (how many pairs are WARMING_UP vs measured, and from how many real/synthetic
+//  (how many pairs are WARMING_UP vs measured, and from how many real
 //  observations), and patches the blackboard. It then REACTS (inform-only) to the
 //  BreadthAgent's finding: does the current breadth read agree or conflict with
 //  the hand-seeded NQ priors? — annotating the shared state, never acting.
 //
-//  HONESTY (critical): the seeded relationships are ILLUSTRATIVE priors (human
-//  domain knowledge), and learning now also runs on SYNTHETIC observations (per
-//  user directive), so any learned number is labelled LEARNED (SYNTHETIC/DEMO)
-//  and must never read as a real market correlation. Inform-only; not financial
-//  advice.
+//  HONESTY: the seeded relationships are ILLUSTRATIVE priors (human domain
+//  knowledge). Measured rates use real observations only. Inform-only.
 // =============================================================================
 import { defineAgent, findRecent } from './defineAgent.js';
 import { learnedInteractions } from '../interactionLearner.js';
@@ -35,30 +32,22 @@ export const relationshipAgent = defineAgent({
 
     if (!learned) return null;
 
-    // Provenance of the learned numbers: synthetic until a real feed exists.
-    const synthObs = learned.syntheticObservations ?? 0;
-    const realObs = learned.realObservations ?? 0;
-    const dataSource = realObs > 0 && synthObs === 0 ? 'real' : 'synthetic';
-
     return {
       summary: `Relationships: ${learned.status}. `
         + `${learned.pairsMeasured} pair(s) measured, ${learned.pairsWarmingUp} warming up `
-        + `(${learned.totalObservations} obs: ${realObs} real / ${synthObs} synthetic). `
+        + `(${learned.realObservations} real observations). `
         + `NQ watchlist: ${watch?.counts?.watched ?? 0} instrument(s).`,
       payload: {
         status: learned.status,
         pairsMeasured: learned.pairsMeasured,
         pairsWarmingUp: learned.pairsWarmingUp,
         totalObservations: learned.totalObservations,
-        realObservations: realObs,
-        syntheticObservations: synthObs,
+        realObservations: learned.realObservations,
         minObservationDays: learned.minObservationDays,
         watchlistCount: watch?.counts?.watched ?? 0,
       },
-      dataSource,
-      label: synthObs > 0
-        ? 'LEARNED (SYNTHETIC/DEMO) — not a real market relationship. Priors are ILLUSTRATIVE.'
-        : 'Relationship priors are ILLUSTRATIVE; no synthetic/real learning graduated yet.',
+      dataSource: learned.pairsMeasured ? 'real' : 'illustrative',
+      label: 'Priors are ILLUSTRATIVE. Measured rates use real observations only.',
     };
   },
 
@@ -75,12 +64,11 @@ export const relationshipAgent = defineAgent({
     const consistent = bias === 'bullish'; // bullish breadth ~ risk-on ~ NQ up (prior)
 
     return {
-      summary: `Breadth is ${bias.toUpperCase()}; my seeded NQ priors (${positiveDrivers} positive `
+      summary: `NQ and ES are ${bias === 'bullish' ? 'both up' : 'both down'}; my seeded NQ priors (${positiveDrivers} positive `
         + `driver prior(s)) ${consistent ? 'AGREE' : 'CONTRADICT'} with that direction.`,
       payload: { breadthBias: bias, priorRelation: consistent ? 'agree' : 'contradict', positiveDrivers },
       dataSource: 'illustrative',
-      label: 'ILLUSTRATIVE PRIOR vs SYNTHETIC breadth — inform-only annotation, not a measured '
-        + 'correlation and not a signal.',
+      label: 'Illustrative prior against current prices. Not a measured correlation, not a signal.',
     };
   },
 });

@@ -1,49 +1,37 @@
 // =============================================================================
-//  modes.js (frontend) — Renders the Modes explainer cards (what each mode is
-//  and what it will require). Phase 1 = DEMO active; PAPER & LIVE are scaffolding
-//  only, with the Canadian broker/exchange facts surfaced honestly.
+//  modes.js (frontend) — what demo, challenge and live each mean here.
 // =============================================================================
-import { $, el } from './api.js';
+import { $, el } from './api.js?v=2';
 
 const MODES = [
   {
-    key: 'demo', title: 'DEMO', badge: 'ACTIVE', locked: false,
-    desc: 'Everything on this page. Synthetic prices (or history you upload), full agent pipeline, real server-side risk controls, and simulated demo trades.',
-    bullets: [
-      'No API keys required.',
-      'Orders are simulated — nothing is sent to any broker.',
-      'Risk engine, kill switch, and audit trail are fully live.',
+    title: 'Demo', tag: ['tag-real', 'ON'],
+    points: [
+      'TradingView prices. Every trade needs approval. No real orders.',
+      'NQ, MNQ, ES and MES count as one market. You cannot be long one and short another.',
+      'Setups only buy for now. Commissions are not taken off the results.',
+      'Stops and limits are checked once per 1-minute bar, so a fast move can fill worse than the stop.',
     ],
   },
   {
-    key: 'paper', title: 'PAPER / TESTNET', badge: 'PHASE 2', locked: true,
-    desc: 'Practice execution against free paper/testnet venues once API keys are connected (backend env only).',
-    bullets: [
-      'Alpaca paper trading — free, key-based (US stocks).',
-      'Binance Testnet (testnet.binance.vision) — free virtual funds (crypto).',
-      'Keys stored only in backend env/vault; trade-only; never exposed to the browser.',
+    title: 'Challenge', tag: ['tag-demo', 'RULES ONLY'],
+    points: [
+      'Add the account and enter its rules, then practise them on the demo.',
+      'Orders in the real challenge are still placed by you.',
     ],
   },
   {
-    key: 'live', title: 'LIVE', badge: 'PHASE 3', locked: true,
-    desc: 'Real-money execution — unlocks only after a safety checklist. Canadian-compliance facts baked in:',
-    bullets: [
-      'Kraken (Payward Canada Inc., OSC/FINTRAC-registered) — best Canadian-compliant live crypto path; trade-only, IP-restricted keys.',
-      'Questrade API order placement is partner-developers ONLY (retail = data/quotes only).',
-      'Interactive Brokers Canada: CIRO rule DMR 3200 prohibits programmatic order submission for CANADIAN products by residents (paper API ok for practice).',
-      'Withdrawals never enabled; stop-loss, daily-loss limit & kill switch mandatory.',
+    title: 'Live', tag: ['tag-none', 'LOCKED'],
+    points: [
+      'You can save a live account and its rules. The lab cannot send it an order.',
+      'Unlocking it would need a broker connection, a tested demo record and your decision.',
     ],
   },
 ];
 
 export function renderModes() {
-  const root = $('#modes-explainer');
-  root.innerHTML = '';
-  for (const m of MODES) {
-    root.append(el('div', { class: `mode-card ${m.locked ? 'locked' : ''}` }, [
-      el('h4', {}, [m.title, el('span', { class: 'tag ' + (m.locked ? 'tag-none' : 'tag-real') }, m.badge)]),
-      el('p', { class: 'hint' }, m.desc),
-      el('ul', {}, m.bullets.map((b) => el('li', {}, b))),
-    ]));
-  }
+  $('#modes-explainer').replaceChildren(...MODES.map((m) => el('div', { class: 'mode-card' }, [
+    el('h4', {}, [m.title, el('span', { class: `tag ${m.tag[0]}` }, m.tag[1])]),
+    el('ul', {}, m.points.map((b) => el('li', {}, b))),
+  ])));
 }

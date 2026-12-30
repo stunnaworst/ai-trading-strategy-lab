@@ -1,0 +1,82 @@
+//@version=6
+// AI Trading Strategy Lab: price feed for NQ, MNQ, ES and MES.
+//
+// 1. Open any 1-minute chart of NQ1! and add this script.
+// 2. Create ONE alert: condition = this script, "Any alert() function call",
+//    webhook URL = the address shown in the lab.
+// It sends finished 1-minute bars once a minute. It cannot place orders.
+indicator("AI Trading Lab feed", overlay = true)
+
+string labKey = input.string("PASTE_KEY_HERE", "Lab key", tooltip = "Lets this script send prices to your lab, nothing else.")
+
+if timeframe.period != "1"
+    runtime.error("Put this script on a 1-minute chart.")
+
+const int KEEP = 1515     // bars of history remembered per contract
+const int NEWEST = 15     // bars repeated in every message, so a lost message is recovered
+const int CHUNK = 150     // extra history added to each of the first messages
+const int CHUNKS = 10     // number of messages that carry extra history
+
+// One finished bar as text: [minutes since 1970 UTC, open, high, low, close, volume]
+rowText(int t, float o, float h, float l, float c, float v) =>
+    "[" + str.tostring(t / 60000, "#") + "," + str.tostring(o) + "," + str.tostring(h) + "," + str.tostring(l) + "," + str.tostring(c) + "," + str.tostring(nz(v), "#") + "]"
+
+// Read on the contract's own data: the current bar, the bar before it, and the
+// contract's point value and tick size (the lab checks its sizing against these).
+feed() =>
+    [time, rowText(time, open, high, low, close, volume), time[1], rowText(time[1], open[1], high[1], low[1], close[1], volume[1]), syminfo.pointvalue, syminfo.mintick]
+
+[nqT, nqR, nqT1, nqR1, nqPv, nqTick] = request.security("CME_MINI:NQ1!", "1", feed())
+[mnqT, mnqR, mnqT1, mnqR1, mnqPv, mnqTick] = request.security("CME_MINI:MNQ1!", "1", feed())
+[esT, esR, esT1, esR1, esPv, esTick] = request.security("CME_MINI:ES1!", "1", feed())
+[mesT, mesR, mesT1, mesR1, mesPv, mesTick] = request.security("CME_MINI:MES1!", "1", feed())
+
+var nqRows = array.new<string>()
+var mnqRows = array.new<string>()
+var esRows = array.new<string>()
+var mesRows = array.new<string>()
+var nqTimes = array.new<int>()
+var mnqTimes = array.new<int>()
+var esTimes = array.new<int>()
+var mesTimes = array.new<int>()
+
+// Remember each finished bar once. The previous bar is rewritten with its final
+// values, because another contract's last trades can land just after this chart's
+// bar closes.
+save(array<string> rows, array<int> times, int t, string r, int t1, string r1) =>
+    if barstate.isconfirmed and not na(t) and last_bar_index - bar_index < KEEP
+        if times.size() > 0 and not na(t1) and times.last() == t1
+            rows.set(rows.size() - 1, r1)
+        if times.size() == 0 or times.last() < t
+            rows.push(r)
+            times.push(t)
+        if rows.size() > KEEP
+            rows.shift()
+            times.shift()
+    rows.size()
+
+save(nqRows, nqTimes, nqT, nqR, nqT1, nqR1)
+save(mnqRows, mnqTimes, mnqT, mnqR, mnqT1, mnqR1)
+save(esRows, esTimes, esT, esR, esT1, esR1)
+save(mesRows, mesTimes, mesT, mesR, mesT1, mesR1)
+
+// One contract's part of the message: a history chunk first, then the newest bars.
+part(string name, array<string> rows, float pv, float tick, int chunk) =>
+    int n = rows.size()
+    int newestFrom = math.max(0, n - NEWEST)
+    string txt = ""
+    if chunk <= CHUNKS
+        int stopAt = math.max(0, newestFrom - CHUNK * (chunk - 1))
+        int startAt = math.max(0, stopAt - CHUNK)
+        if stopAt > startAt
+            txt := array.join(rows.slice(startAt, stopAt), ",")
+    if n > newestFrom
+        txt := txt + (txt == "" ? "" : ",") + array.join(rows.slice(newestFrom, n), ",")
+    "\"" + name + "\":{\"pv\":" + str.tostring(pv) + ",\"tick\":" + str.tostring(tick) + ",\"b\":[" + txt + "]}"
+
+var int sent = 0
+if barstate.isrealtime and barstate.isconfirmed
+    sent += 1
+    alert("{\"v\":1,\"key\":\"" + labKey + "\",\"tf\":\"1\",\"bars\":{" + part("NQ", nqRows, nqPv, nqTick, sent) + "," + part("MNQ", mnqRows, mnqPv, mnqTick, sent) + "," + part("ES", esRows, esPv, esTick, sent) + "," + part("MES", mesRows, mesPv, mesTick, sent) + "}}", alert.freq_once_per_bar_close)
+
+plotshape(barstate.islast, "Feed is running", shape.circle, location.top, color.teal, size = size.tiny)

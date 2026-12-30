@@ -1,7 +1,8 @@
 // =============================================================================
 //  macro.js — NASDAQ-affecting MACRO + NEWS context (KB 05 & 06).
 //
-//  >>> NO REAL MARKET-DATA FEED IS CONFIGURED. <<<
+//  >>> NO CROSS-ASSET OR MEGA-CAP FEED IS CONFIGURED. <<<
+//  (NQ, MNQ, ES and MES prices come from TradingView: services/tradingview.js.)
 //  Yahoo Finance was removed per explicit user directive ("stop using yahoo
 //  completely"). It was the single real source for cross-asset quotes, mega-cap
 //  % moves, and search headlines here. With it gone, those readings are now
@@ -111,8 +112,7 @@ export async function getMacroContext({ force = false, withHeadlines = true } = 
   const session = getSession();
   const nextEvent = nextHighImpactEvent();
 
-  const reasoning = 'No real market-data feed is configured (Yahoo removed per user directive), '
-    + 'so cross-asset and mega-cap readings are UNAVAILABLE — not estimated. '
+  const reasoning = 'There is no feed for cross-asset and mega-cap prices, so they are unavailable, not estimated. '
     + 'Risk tilt: UNKNOWN. '
     + (nextEvent
       ? `Next high-impact window: ${nextEvent.label} in ~${nextEvent.minutesAway} min (from the built-in recurring calendar).`

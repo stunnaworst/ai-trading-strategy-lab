@@ -9,23 +9,19 @@
 //
 //   2. The MESSAGE FEED — a scrolling, newest-first log of what each agent just
 //      published to the bus (findings + inform-only reactions to peers), each
-//      row carrying its own honesty label and a REAL / SYNTHETIC / ILLUSTRATIVE
-//      source pill.
+//      row carrying its own source label.
 //
-//  Everything here is DEMO / Phase-1 and INFORM-ONLY: agents talk to each other
-//  and to you, but never trade or mutate risk. Synthetic-derived learning is
-//  clearly tagged so it is never read as a real market relationship.
-//  Not financial advice.
+//  Agents only inform: they never trade or change risk.
 // =============================================================================
-import { api, $, el, fmtTime } from './api.js';
+import { api, $, el, fmtTime } from './api.js?v=2';
 
-// A REAL / SYNTHETIC / ILLUSTRATIVE pill for a message's data_source.
+// Where a message's data came from.
 function sourcePill(source) {
   const s = String(source || '').toLowerCase();
-  if (s === 'real' || s === 'real-proxy') return el('span', { class: 'tag tag-real' }, 'REAL');
+  if (s === 'real' || s === 'real-proxy' || s === 'tradingview') return el('span', { class: 'tag tag-real' }, 'REAL');
   if (s === 'illustrative') return el('span', { class: 'tag tag-synthetic' }, 'ILLUSTRATIVE');
-  if (s === 'na' || s === '') return el('span', { class: 'tag tag-demo' }, 'DEMO');
-  return el('span', { class: 'tag tag-synthetic' }, 'SYNTHETIC');
+  if (s === 'synthetic') return el('span', { class: 'tag tag-synthetic' }, 'GENERATED (OLD)');
+  return el('span', { class: 'tag tag-none' }, 'NO DATA');
 }
 
 // Bias → colour class (shared vocabulary with the Live Watch panel).
@@ -68,7 +64,7 @@ function render(state) {
       el('span', { class: `watch-v ${biasClass(bb.marketBias)}` }, (bb.marketBias || '—').toUpperCase()),
     ]),
     el('div', { class: 'watch-chip' }, [
-      el('span', { class: 'watch-k' }, 'Session'),
+      el('span', { class: 'watch-k' }, 'Stock session'),
       el('span', { class: 'watch-v' }, bb.session?.session || '—'),
     ]),
     el('div', { class: 'watch-chip' }, [

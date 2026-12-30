@@ -23,15 +23,17 @@ const HOLIDAYS_2026_2027 = new Set([
   '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
 ]);
 
+// Built once: creating a formatter is slow and this runs for many bars.
+// America/New_York gives ET whatever the server's own time zone is.
+const fmt = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+  hour12: false, weekday: 'short',
+});
+
 /** Get the wall-clock time in US Eastern as parts we can compute on. */
 function easternParts(date = new Date()) {
-  // en-US with America/New_York gives us ET regardless of server tz.
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hour12: false, weekday: 'short',
-  });
   const parts = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
   const hour = parts.hour === '24' ? 0 : Number(parts.hour);
   const minute = Number(parts.minute);
@@ -122,4 +124,55 @@ export function easternClock(date = new Date()) {
  */
 export function easternIsoDate(date = new Date()) {
   return easternParts(date).isoDate;
+}
+
+// =============================================================================
+//  FUTURES SESSION — CME equity-index futures trade 6:00 PM to 5:00 PM ET. A
+//  prop firm's "trading day" is that session, so Sunday evening belongs to
+//  Monday, and losses, limits and the balance snapshot all roll at 6:00 PM ET.
+// =============================================================================
+const SESSION_START = M(18, 0);
+
+// Days the index futures close early (NON-exhaustive; check cmegroup.com).
+const EARLY_CLOSE = new Set(['2026-11-27', '2026-12-24', '2027-11-26']);
+const EARLY_FLATTEN = '12:59';
+
+/** The trading day (YYYY-MM-DD) a moment belongs to; the day starts 6 PM ET. */
+export function tradingDayKey(date = new Date()) {
+  const et = easternParts(date);
+  const d = new Date(`${et.isoDate}T12:00:00Z`); // noon UTC: safe for date arithmetic
+  if (et.minutesSinceMidnight >= SESSION_START) d.setUTCDate(d.getUTCDate() + 1);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * May a futures position be opened or held right now?
+ * @param {Date} date
+ * @param {string} flattenBy  the account's own flatten time, "HH:MM" ET
+ */
+export function futuresSession(date = new Date(), flattenBy = '16:45') {
+  const et = easternParts(date);
+  const tradingDay = tradingDayKey(date);
+  const mins = et.minutesSinceMidnight;
+  const early = EARLY_CLOSE.has(tradingDay);
+  const flattenAt = early && EARLY_FLATTEN < flattenBy ? EARLY_FLATTEN : flattenBy;
+  const [h, m] = flattenAt.split(':').map(Number);
+  const deadline = M(h, m);
+
+  let reason = null;
+  const evening = mins >= SESSION_START;
+  const weekend = et.weekday === 6 || (et.weekday === 0 && !evening) || (et.weekday === 5 && evening);
+  if (weekend) reason = 'Futures are closed for the weekend. They reopen Sunday 6:00 PM ET.';
+  else if (HOLIDAYS_2026_2027.has(tradingDay)) reason = 'US market holiday: the demo does not trade.';
+  else if (!evening && mins >= deadline) reason = `Past the ${flattenAt} ET flatten time. The next session opens at 6:00 PM ET.`;
+
+  return {
+    open: !reason,
+    reason,
+    tradingDay,
+    flattenAt,
+    earlyClose: early,
+    minutesToFlatten: reason ? 0 : (evening ? 1440 - mins + deadline : deadline - mins),
+  };
 }

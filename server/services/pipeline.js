@@ -1,22 +1,23 @@
 // =============================================================================
-//  pipeline.js — The visible 8-stage pipeline orchestrator.
+//  pipeline.js — The visible 7-stage analysis run, on TradingView bars.
 //
-//  Stages (ordered, each with status queued -> running -> done and streamed
-//  log lines): 1 Data ingestion, 2 Research extraction, 3 Strategy creation,
-//  4 Backtesting, 5 Risk checks, 6 Agent voting, 7 Deployment (to DEMO),
-//  8 Live monitoring.
+//  Stages (each queued -> running -> done, with streamed log lines): 1 Price
+//  data, 2 Research, 3 Strategies, 4 Risk checks, 5 Agent voting, 6 Approval,
+//  7 Monitoring. There is no backtest: strategies are judged on the current
+//  market and practised on the demo.
 //
 //  A run is driven asynchronously with short, perceptible delays so each AI
 //  step is genuinely visible. Progress is pushed to subscribers (SSE) via a
 //  per-run EventEmitter. The final result is cached on the run and in the store.
 // =============================================================================
 import { EventEmitter } from 'node:events';
-import { config } from '../config.js';
+import { config, PRIMARY_FOCUS, TRADINGVIEW } from '../config.js';
 import { getOHLCV } from './dataService.js';
 import {
   runAgent, buildVotes, buildStrategyCards, buildResearchMap,
 } from '../agents/index.js';
-import { riskState } from '../risk/riskManager.js';
+import { riskState, canTrade } from '../risk/riskManager.js';
+import { ruleConfig, riskBudget } from '../risk/propRules.js';
 import { state, nextId } from '../store/store.js';
 import { audit } from '../store/audit.js';
 import { computeInternals } from './internals.js';
@@ -38,14 +39,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const runs = new Map();
 
 const STAGE_DEFS = [
-  { key: 'ingest', name: 'Data ingestion' },
-  { key: 'research', name: 'Research extraction' },
-  { key: 'strategy', name: 'Strategy creation' },
-  { key: 'backtest', name: 'Backtesting' },
+  { key: 'ingest', name: 'Price data' },
+  { key: 'research', name: 'Research' },
+  { key: 'strategy', name: 'Strategies' },
   { key: 'risk', name: 'Risk checks' },
   { key: 'voting', name: 'Agent voting' },
-  { key: 'deploy', name: 'Deployment (to DEMO)' },
-  { key: 'monitor', name: 'Live monitoring' },
+  { key: 'deploy', name: 'Your approval' },
+  { key: 'monitor', name: 'Monitoring' },
 ];
 
 export function getRun(runId) {
@@ -53,7 +53,7 @@ export function getRun(runId) {
 }
 
 /** Start a new pipeline run. Returns the run record (with id + emitter). */
-export function startRun({ symbol = 'AAPL', timeframe = 'daily', research = null } = {}) {
+export function startRun({ symbol = PRIMARY_FOCUS, timeframe = TRADINGVIEW.defaultTimeframe, research = null } = {}) {
   const id = nextId('run');
   const stages = STAGE_DEFS.map((s) => ({ ...s, status: 'queued', logs: [] }));
   const emitter = new EventEmitter();
@@ -104,15 +104,16 @@ async function execute(run, { symbol, timeframe, research }) {
 
   // ---- Stage 1: Data ingestion -------------------------------------------
   setStatus(run, 'ingest', 'running');
-  log(run, 'ingest', `Requesting ${timeframe} OHLCV for ${symbol}…`);
+  log(run, 'ingest', `Reading ${timeframe} bars for ${symbol} from the TradingView feed...`);
   await sleep(d);
   const data = await getOHLCV(symbol, timeframe);
   ctx.data = data;
   ctx.bars = data.bars;
-  log(run, 'ingest', `Received ${data.bars.length} bars from ${data.dataSource.toUpperCase()}${data.dataSource === 'synthetic' ? ' (SYNTHETIC fallback)' : ''}.`);
-  if (data.note) log(run, 'ingest', `Note: ${data.note}`);
+  if (!data.bars.length) throw new Error('No TradingView bars available.');
+  log(run, 'ingest', `Read ${data.bars.length} finished bars. Feed: ${data.feedState}.`);
+  log(run, 'ingest', data.note);
   await sleep(d / 2);
-  log(run, 'ingest', 'Running market-data analysis + technical indicators…');
+  log(run, 'ingest', 'Running market-data analysis + technical indicators...');
   runAndRecord('market_data');
   runAndRecord('indicators');
   await sleep(d / 2);
@@ -120,7 +121,7 @@ async function execute(run, { symbol, timeframe, research }) {
 
   // ---- Stage 2: Research extraction --------------------------------------
   setStatus(run, 'research', 'running');
-  log(run, 'research', research?.extracted ? 'Analyzing provided research…' : 'No paper provided — using built-in illustrative note…');
+  log(run, 'research', research?.extracted ? 'Analyzing provided research...' : 'No paper provided — using built-in illustrative note...');
   await sleep(d);
   runAndRecord('research');
   log(run, 'research', `Hypothesis extracted; ${(ctx.research.rules || []).length} rule(s) identified.`);
@@ -128,11 +129,11 @@ async function execute(run, { symbol, timeframe, research }) {
 
   // ---- Stage 3: Strategy creation ----------------------------------------
   setStatus(run, 'strategy', 'running');
-  log(run, 'strategy', 'Detecting market regime…');
+  log(run, 'strategy', 'Detecting market regime...');
   await sleep(d);
   const reg = runAndRecord('regime');
-  log(run, 'strategy', `Regime: ${reg.outputs.label} (trend-vs-range drives which NASDAQ setups apply).${kbTag('structure')}`);
-  log(run, 'strategy', `Generating NASDAQ/NQ candidate setups (ORB, VWAP reclaim, 9/20-EMA pullback, failed-breakout trap, mean-reversion)…${kbTag('setups')}`);
+  log(run, 'strategy', `Regime: ${reg.outputs.label} (this decides which setups fit).${kbTag('structure')}`);
+  log(run, 'strategy', `Checking trend, breakout and mean-reversion strategies on ${symbol}...${kbTag('setups')}`);
   await sleep(d);
   const gen = runAndRecord('strategy_gen');
   log(run, 'strategy', `Generated ${gen.outputs.count} candidates.`);
@@ -141,7 +142,7 @@ async function execute(run, { symbol, timeframe, research }) {
   //     market session. These are ASYNC fetches, so compute them here (inside the
   //     async pipeline) and attach to ctx BEFORE the synchronous confluence agent
   //     runs. This is the KB "analysis stack" feeding the 7-point checklist.
-  log(run, 'strategy', `Gathering confluence context — breadth internals, macro cross-asset, market clock…${kbTag('internals')}`);
+  log(run, 'strategy', `Checking whether NQ and ES agree, the news calendar and the session clock...${kbTag('internals')}`);
   ctx.session = getSession();
   try {
     [ctx.internals, ctx.macro] = await Promise.all([computeInternals(), getMacroContext()]);
@@ -152,13 +153,13 @@ async function execute(run, { symbol, timeframe, research }) {
   }
   ctx.riskPolicy = {
     atrStopMultiple: config.risk.atrStopMultiple,
-    atrTakeProfitMultiple: config.risk.atrTakeProfitMultiple,
+    atrTakeProfitMultiple: config.risk.atrStopMultiple * config.risk.rewardToRisk,
   };
   log(run, 'strategy', `Session ${ctx.session.session}${ctx.session.subPhase ? ' / ' + ctx.session.subPhase : ''}; `
-    + `breadth ${ctx.internals.bias || 'n/a'} (${ctx.internals.dataSource || 'n/a'}); `
+    + `index agreement ${ctx.internals.bias || 'n/a'}; `
     + `macro ${ctx.macro.riskTilt || 'n/a'}.`);
   await sleep(d / 2);
-  log(run, 'strategy', `Scoring each candidate on the KB 7-point confluence checklist…${kbTag('confluence')}`);
+  log(run, 'strategy', `Scoring each candidate on the KB 7-point confluence checklist...${kbTag('confluence')}`);
   const confAgent = runAndRecord('confluence');
   if (confAgent.outputs?.top) {
     log(run, 'strategy', `Highest confluence: ${confAgent.outputs.top.name} `
@@ -166,30 +167,21 @@ async function execute(run, { symbol, timeframe, research }) {
   }
   setStatus(run, 'strategy', 'done');
 
-  // ---- Stage 4: Backtesting ----------------------------------------------
-  setStatus(run, 'backtest', 'running');
-  log(run, 'backtest', 'Running vectorized backtests with fees + slippage…');
-  await sleep(d);
-  runAndRecord('backtest');
-  log(run, 'backtest', 'Walk-forward, out-of-sample split, and parameter sweep complete.');
-  const flagged = (ctx.backtests || []).filter((b) => b.overfitWarning).length;
-  if (flagged) log(run, 'backtest', `⚠ ${flagged} strategy(ies) flagged for overfitting risk.`);
-  await sleep(d / 2);
-  setStatus(run, 'backtest', 'done');
-
-  // ---- Stage 5: Risk checks ----------------------------------------------
+  // ---- Stage 4: Risk checks ----------------------------------------------
   setStatus(run, 'risk', 'running');
-  const rs = riskState();
-  log(run, 'risk', `Risk policy: ${rs.riskPerTradePct}% per trade, ATR×${rs.atrStopMultiple} stop, daily loss limit ${rs.dailyLossLimitPct}%.${kbTag('risk')}`);
+  const rules = ruleConfig();
+  const budget = riskBudget();
+  const gate = canTrade();
+  log(run, 'risk', `Rules: ${rules.account.label}. Up to $${budget.allowedRisk} may be risked on the next trade; daily loss limit $${rules.dailyLossLimit}, drawdown limit $${rules.maxDrawdown}.${kbTag('risk')}`);
   await sleep(d);
   runAndRecord('ranking');
   runAndRecord('execution');
-  log(run, 'risk', `Risk engine: ${rs.halted ? `HALTED (${rs.haltReason})` : 'armed & ready'}. Position sizing computed from ATR.`);
+  log(run, 'risk', gate.ok ? 'Risk engine ready. Size is worked out from the stop distance and dollars per point.' : gate.reason);
   setStatus(run, 'risk', 'done');
 
-  // ---- Stage 6: Agent voting ---------------------------------------------
+  // ---- Stage 5: Agent voting ---------------------------------------------
   setStatus(run, 'voting', 'running');
-  log(run, 'voting', 'Collecting sentiment + tallying agent votes…');
+  log(run, 'voting', 'Collecting sentiment + tallying agent votes...');
   runAndRecord('sentiment');
   await sleep(d);
   const { votes, consensus } = buildVotes(ctx);
@@ -197,16 +189,16 @@ async function execute(run, { symbol, timeframe, research }) {
   votes.forEach((v) => audit('vote', `${v.name} voted ${v.vote.toUpperCase()} (${Math.round(v.confidence * 100)}%)`, { vote: v.vote }, v.agentId));
   setStatus(run, 'voting', 'done');
 
-  // ---- Stage 7: Deployment (to DEMO) -------------------------------------
+  // ---- Stage 6: Deployment (to DEMO) -------------------------------------
   setStatus(run, 'deploy', 'running');
-  log(run, 'deploy', 'Preparing deployment package… DEMO deployment requires EXPLICIT user approval.');
+  log(run, 'deploy', 'Nothing opens on its own. Review a strategy to see its size, stop and checks.');
   await sleep(d);
-  log(run, 'deploy', 'Awaiting approval at the Approval Gate (summary + risk checks + votes shown there).');
+  log(run, 'deploy', 'Waiting for your approval.');
   setStatus(run, 'deploy', 'done');
 
-  // ---- Stage 8: Live monitoring ------------------------------------------
+  // ---- Stage 7: Live monitoring ------------------------------------------
   setStatus(run, 'monitor', 'running');
-  log(run, 'monitor', 'Monitoring channel ready. Approved strategies will stream DEMO positions here.');
+  log(run, 'monitor', 'Approved demo trades fill on the next TradingView bar and appear under Demo trades.');
   await sleep(d / 2);
   setStatus(run, 'monitor', 'done');
 
@@ -218,6 +210,7 @@ async function execute(run, { symbol, timeframe, research }) {
     symbol, timeframe,
     dataSource: data.dataSource,
     dataNote: data.note,
+    feedState: data.feedState,
     fetchedAt: data.fetchedAt,
     agents: agentOutputs,
     strategies,
@@ -251,7 +244,7 @@ function buildSeries(bars, maxPoints = 180) {
   const t = [], c = [];
   for (let i = 0; i < bars.length; i += step) {
     const b = bars[Math.floor(i)];
-    t.push(new Date(b.t).toISOString().slice(0, 10));
+    t.push(new Date(b.t).toISOString());
     c.push(+b.close.toFixed(2));
   }
   return { t, c };

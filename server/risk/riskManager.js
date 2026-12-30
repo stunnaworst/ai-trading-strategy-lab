@@ -1,40 +1,49 @@
 // =============================================================================
-//  riskManager.js — REAL server-side risk controls, enforced even in demo.
+//  riskManager.js — position sizing, open/close bookkeeping and the kill switch.
 //
-//  Implements:
-//   - 2% risk-per-trade position sizing from the ATR stop distance.
-//   - ATR-based stop-loss & take-profit levels.
-//   - A daily loss limit that HALTS demo trading when breached.
-//   - A KILL SWITCH that cancels open demo orders and halts all agents.
+//  Everything here runs on the server, so the page cannot skip it. Sizes are
+//  whole contracts, worked out from the stop distance and the contract's dollar
+//  value per point:
 //
-//  These are enforced in the backend (not just the UI): openDemoPosition()
-//  refuses to open when halted, and the sizing/stops are computed here.
+//     loss per contract = (stop distance + slippage) x point value
+//     contracts         = floor(allowed risk / loss per contract)
 //
-//  Phase 2/3 integration points (alerts, real brokers) are left as clearly
-//  marked TODO stubs — NOT implemented.
+//  Which rules apply (daily loss, drawdown, contract cap) comes from the active
+//  account and lives in propRules.js. No real orders are ever sent.
 // =============================================================================
 import { config } from '../config.js';
-import { state, nextId, resetDailyRisk, persistPosition, persistRisk } from '../store/store.js';
+import { state, nextId, persistPosition, persistRisk } from '../store/store.js';
+import { getMeta } from '../store/db.js';
 import { audit } from '../store/audit.js';
+import { contractSpec, roundToTick } from '../services/contracts.js';
 import { notifyStub } from './alertsStub.js';
-// propRiskBudget() derives the prop-rule-compliant per-trade risk from the ACTIVE
-// account. Imported lazily-safe (only called at runtime) to avoid the ESM cycle
-// with propRules.js (which imports closeDemoPosition from here).
-import { propRiskBudget } from './propRules.js';
+
+/**
+ * Trades that belong to the current practice account. Older ones (from before
+ * the last restart of the balance) stay in the database but do not count.
+ */
+export function practicePositions() {
+  const since = getMeta('practiceSince') || '';
+  return state.positions.filter((p) => (p.openedAt || '') >= since);
+}
+export const openPositions = () => practicePositions().filter((p) => p.status === 'open');
+
+/** Profit or loss in dollars for a position at a given price. */
+export function pnlAt(pos, price) {
+  const pv = contractSpec(pos.symbol)?.pointValue ?? 1;
+  return (price - pos.entry) * pos.qty * pv * (pos.side === 'long' ? 1 : -1);
+}
 
 /** Current risk snapshot for the UI. */
 export function riskState() {
   const r = state.risk;
-  const dailyLossPct = ((r.equity - r.startOfDayEquity) / r.startOfDayEquity) * 100;
+  const c = config.risk;
   return {
     equity: +r.equity.toFixed(2),
     startOfDayEquity: +r.startOfDayEquity.toFixed(2),
     realizedPnlToday: +r.realizedPnlToday.toFixed(2),
-    dailyPnlPct: +dailyLossPct.toFixed(2),
-    dailyLossLimitPct: config.risk.dailyLossLimitPct * 100,
-    riskPerTradePct: config.risk.riskPerTradePct * 100,
-    atrStopMultiple: config.risk.atrStopMultiple,
-    atrTakeProfitMultiple: config.risk.atrTakeProfitMultiple,
+    atrStopMultiple: c.atrStopMultiple,
+    atrTakeProfitMultiple: c.atrStopMultiple * c.rewardToRisk,
     halted: r.halted,
     haltReason: r.haltReason,
     killSwitch: r.killSwitch,
@@ -42,175 +51,147 @@ export function riskState() {
   };
 }
 
+/** Confluence tier -> share of the allowed risk (full 100%, half 50%, none 0). */
+export const TIER_SIZE = { full: 1, half: 0.5, none: 0 };
+
 /**
- * Compute position size & stop/take-profit from ATR.
- * Risk amount = equity * riskPerTradePct. Stop distance = atrMult * ATR.
- * Quantity = riskAmount / stopDistance (rounded down, >=0).
+ * Size a trade in whole contracts. Pure: no state, so it is easy to check.
+ *
+ * @param {object} a
+ * @param {string} a.symbol
+ * @param {number} a.entryPrice
+ * @param {number} a.atrValue      ATR in points on the run's timeframe
+ * @param {number} a.allowedRisk   dollars this trade may lose
+ * @param {'full'|'half'|'none'} a.tier
+ * @param {number} a.maxContracts  contracts still allowed by the account's cap
  */
-export function sizePosition({ entryPrice, atrValue, side = 'long', riskAmount: riskOverride = null }) {
-  const r = config.risk;
-  const equity = state.risk.equity;
-  // Prop-aware risk when provided (riskOverride, from propRiskBudget().allowedRisk);
-  // otherwise fall back to the flat % of equity.
-  const riskAmount = (riskOverride != null && riskOverride > 0)
-    ? riskOverride
-    : equity * r.riskPerTradePct;
-  const stopDistance = Math.max(atrValue * r.atrStopMultiple, entryPrice * 0.001);
-  const qtyRaw = riskAmount / stopDistance;
-  const qty = Math.max(0, +qtyRaw.toFixed(6));
-  const stop = side === 'long' ? entryPrice - stopDistance : entryPrice + stopDistance;
-  const tpDistance = atrValue * r.atrTakeProfitMultiple;
-  const takeProfit = side === 'long' ? entryPrice + tpDistance : entryPrice - tpDistance;
+export function sizePosition({ symbol, entryPrice, atrValue, allowedRisk, tier = 'full', maxContracts = Infinity }) {
+  const spec = contractSpec(symbol);
+  if (!spec) throw new Error(`${symbol} is not tradeable here`);
+  const c = config.risk;
+  const { pointValue, tickSize } = spec;
+
+  const stopDistance = roundToTick(Math.max(atrValue * c.atrStopMultiple, entryPrice * c.minStopPct), tickSize, 'up');
+  const slippage = c.slippageTicks * tickSize;
+  const riskPerContract = (stopDistance + slippage) * pointValue;
+  const tierSize = TIER_SIZE[tier] ?? 0;
+  const riskBudget = Math.max(0, allowedRisk * tierSize);
+
+  const byRisk = Math.floor(riskBudget / riskPerContract + 1e-9);
+  const qty = Math.max(0, Math.min(byRisk, maxContracts));
+  const entry = roundToTick(entryPrice, tickSize);
   return {
-    qty,
-    riskAmount: +riskAmount.toFixed(2),
-    riskBasis: (riskOverride != null && riskOverride > 0) ? 'PROP_RULES' : 'FLAT_PCT',
-    stopDistance: +stopDistance.toFixed(4),
-    stop: +stop.toFixed(4),
-    takeProfit: +takeProfit.toFixed(4),
-    notional: +(qty * entryPrice).toFixed(2),
+    symbol, qty, entry, pointValue, tickSize, stopDistance, slippage,
+    targetDistance: roundToTick(stopDistance * c.rewardToRisk, tickSize, 'up'),
+    stop: roundToTick(entry - stopDistance, tickSize),
+    takeProfit: roundToTick(entry + stopDistance * c.rewardToRisk, tickSize, 'up'),
+    riskPerContract: +riskPerContract.toFixed(2),
+    riskBudget: +riskBudget.toFixed(2),
+    riskAmount: +(qty * riskPerContract).toFixed(2),
+    notional: +(qty * entry * pointValue).toFixed(2),
+    tier, tierSize,
+    cappedBy: qty === 0 ? null : (qty < byRisk ? 'contract limit' : 'risk'),
+    byRisk,
   };
 }
 
 /** Guard: can we trade right now? */
 export function canTrade() {
-  if (state.risk.killSwitch) return { ok: false, reason: 'Kill switch engaged' };
-  if (state.risk.halted) return { ok: false, reason: state.risk.haltReason || 'Trading halted' };
-  if (!state.risk.agentsEnabled) return { ok: false, reason: 'Agents disabled' };
+  const r = state.risk;
+  if (r.killSwitch) return { ok: false, reason: 'The kill switch is on.' };
+  if (r.halted) return { ok: false, reason: `Trading is halted: ${haltText(r.haltReason)}` };
+  if (!r.agentsEnabled) return { ok: false, reason: 'Agents are disabled.' };
   return { ok: true };
 }
 
-/** Open a DEMO position (server-enforced). Returns {ok, position|error}. */
-export function openDemoPosition({ deploymentId, symbol, entryPrice, atrValue, strategyName }) {
-  const gate = canTrade();
-  if (!gate.ok) {
-    audit('order', `Blocked demo order for ${symbol}: ${gate.reason}`, { symbol }, 'risk');
-    return { ok: false, error: gate.reason };
-  }
-  // PROP-AWARE SIZING: derive the per-trade risk from the ACTIVE prop account's
-  // daily-loss limit + trailing-DD room (propRiskBudget). If a budget exists, the
-  // trade risks exactly what prop rules permit right now; if the budget is
-  // exhausted (daily/ trailing room ≤ 0) we refuse the trade with a clear reason.
-  // When no account is active, budget is null and sizing falls back to flat %.
-  let budget = null;
-  try { budget = propRiskBudget(); } catch { budget = null; }
-  if (budget && budget.allowedRisk <= 0) {
-    const reason = `Prop risk budget exhausted — daily remaining $${budget.dailyRemaining.toFixed(0)}, `
-      + `trailing room $${budget.trailingRoom == null ? '∞' : budget.trailingRoom.toFixed(0)}. No new risk allowed.`;
-    audit('order', `Blocked demo order for ${symbol}: ${reason}`, { symbol, budget }, 'risk');
-    return { ok: false, error: reason };
-  }
+const HALT_TEXT = {
+  'daily-loss-limit': 'daily loss limit reached. Resumes at 6:00 PM ET.',
+  'two-loss-daily-stop': 'two losing trades today. Resumes at 6:00 PM ET.',
+  'drawdown-fail': 'maximum drawdown reached, so this practice account has failed.',
+  'kill-switch': 'the kill switch is on.',
+};
+export const haltText = (reason) => HALT_TEXT[reason] || reason || 'unknown reason';
 
-  const sizing = sizePosition({
-    entryPrice, atrValue, side: 'long',
-    riskAmount: budget ? budget.allowedRisk : null,
-  });
-  if (sizing.qty <= 0) return { ok: false, error: 'Computed size is zero' };
-
+/** Record a filled DEMO position. Called by demoTrading once a fill price exists. */
+export function recordOpen({ order, fillPrice, barTime, delayed }) {
+  const { sizing } = order;
   const position = {
     id: nextId('pos'),
-    deploymentId,
-    symbol,
-    strategyName,
+    deploymentId: order.deploymentId,
+    symbol: order.symbol,
+    strategyName: order.strategyName,
     side: 'long',
     qty: sizing.qty,
-    entry: +entryPrice.toFixed(4),
-    stop: sizing.stop,
-    takeProfit: sizing.takeProfit,
+    entry: fillPrice,
+    // Same distances as approved, measured from the price actually filled.
+    stop: roundToTick(fillPrice - sizing.stopDistance, sizing.tickSize),
+    takeProfit: roundToTick(fillPrice + sizing.targetDistance, sizing.tickSize),
     riskAmount: sizing.riskAmount,
-    notional: sizing.notional,
+    notional: +(sizing.qty * fillPrice * sizing.pointValue).toFixed(2),
     status: 'open',
     openedAt: new Date().toISOString(),
     pnl: 0,
+    unrealizedPnl: 0,
+    lastPrice: fillPrice,
+    fillBarT: barTime,
+    dataSource: delayed ? 'tradingview-delayed' : 'tradingview',
     demo: true,
   };
   state.positions.push(position);
-  persistPosition(position); // durable: survives restart
-  audit('order', `DEMO BUY ${symbol} qty=${sizing.qty} @ ${position.entry} (stop ${sizing.stop}, TP ${sizing.takeProfit})`,
-    { ...sizing, symbol }, 'risk');
-  notifyStub('position_opened', position); // Phase 2/3 alert stub (no-op)
-  return { ok: true, position };
+  persistPosition(position);
+  audit('order', `DEMO BUY ${position.qty} ${position.symbol} @ ${position.entry} (stop ${position.stop}, target ${position.takeProfit}, `
+    + `risk $${sizing.riskAmount}${delayed ? ', delayed price' : ''})`, { positionId: position.id }, 'risk');
+  notifyStub('position_opened', position);
+  return position;
 }
 
-/** Close a DEMO position at a given price; realize PnL & update risk state. */
+/** Close a DEMO position at a price and book the result. */
 export function closeDemoPosition(positionId, exitPrice, reason = 'manual') {
   const pos = state.positions.find((p) => p.id === positionId && p.status === 'open');
   if (!pos) return { ok: false, error: 'Position not found or already closed' };
-  const pnl = (exitPrice - pos.entry) * pos.qty * (pos.side === 'long' ? 1 : -1);
-  pos.status = 'closed';
-  pos.exit = +exitPrice.toFixed(4);
-  pos.pnl = +pnl.toFixed(2);
-  pos.closedAt = new Date().toISOString();
-  pos.closeReason = reason;
-
-  state.risk.equity += pnl;
-  state.risk.realizedPnlToday += pnl;
-  persistPosition(pos);  // durable: closed state + realized PnL
-  persistRisk();         // durable: updated equity
-  audit('order', `DEMO CLOSE ${pos.symbol} @ ${pos.exit} PnL=${pos.pnl} (${reason})`,
-    { positionId, pnl: pos.pnl, reason }, 'risk');
+  const pnl = +pnlAt(pos, exitPrice).toFixed(2);
+  Object.assign(pos, {
+    status: 'closed', exit: exitPrice, lastPrice: exitPrice, pnl, unrealizedPnl: 0,
+    closedAt: new Date().toISOString(), closeReason: reason,
+  });
+  state.risk.equity = +(state.risk.equity + pnl).toFixed(2);
+  state.risk.realizedPnlToday = +(state.risk.realizedPnlToday + pnl).toFixed(2);
+  persistPosition(pos);
+  persistRisk();
+  audit('order', `DEMO SELL ${pos.qty} ${pos.symbol} @ ${exitPrice} P&L $${pnl} (${reason})`, { positionId, pnl, reason }, 'risk');
   notifyStub('position_closed', pos);
-
-  enforceDailyLossLimit();
   return { ok: true, position: pos };
 }
 
-/** Halt demo trading if the daily loss limit is breached. */
-export function enforceDailyLossLimit() {
+/** Close every open position at its last received price. */
+export function flattenAll(reason) {
+  const open = openPositions();
+  for (const p of open) closeDemoPosition(p.id, p.lastPrice ?? p.entry, reason);
+  return open.length;
+}
+
+/** KILL SWITCH (admin only): close everything at the last price and stop. */
+export function killSwitch(actor = 'admin') {
+  const closed = flattenAll('kill-switch');
+  Object.assign(state.risk, { killSwitch: true, agentsEnabled: false });
+  // Keep a stronger halt (failed account, daily limit) underneath the switch.
+  if (!state.risk.halted) Object.assign(state.risk, { halted: true, haltReason: 'kill-switch' });
+  persistRisk();
+  audit('kill', `KILL SWITCH on: ${closed} demo position(s) closed at the last price, new trades stopped.`, { closed }, actor);
+  notifyStub('kill_switch', { closed });
+  return { ok: true, closed };
+}
+
+/**
+ * Re-arm after the kill switch. It clears ONLY the switch: a daily limit, the
+ * two-loss stop or a failed account stays in force.
+ */
+export function rearm(actor = 'admin') {
   const r = state.risk;
-  const dailyPct = (r.equity - r.startOfDayEquity) / r.startOfDayEquity;
-  if (!r.halted && dailyPct <= -config.risk.dailyLossLimitPct) {
-    r.halted = true;
-    r.haltReason = 'daily-loss-limit';
-    persistRisk(); // durable: halt survives restart
-    audit('risk', `DAILY LOSS LIMIT HIT (${(dailyPct * 100).toFixed(2)}%). Demo trading HALTED.`,
-      { dailyPct: +(dailyPct * 100).toFixed(2) }, 'risk');
-    notifyStub('daily_loss_limit', { dailyPct });
-    return true;
-  }
-  return false;
-}
-
-/** KILL SWITCH — cancel/close all open demo positions and halt all agents. */
-export function killSwitch(actor = 'user') {
-  const open = state.positions.filter((p) => p.status === 'open');
-  for (const p of open) {
-    p.status = 'closed';
-    p.exit = p.entry; // flat close at entry (demo)
-    p.pnl = 0;
-    p.closedAt = new Date().toISOString();
-    p.closeReason = 'kill-switch';
-    persistPosition(p); // durable: each cancelled position
-  }
-  state.risk.killSwitch = true;
-  state.risk.halted = true;
-  state.risk.haltReason = 'kill-switch';
-  state.risk.agentsEnabled = false;
-  persistRisk(); // durable: kill-switch halt survives restart
-  audit('kill', `KILL SWITCH engaged — ${open.length} open demo position(s) cancelled, all agents halted.`,
-    { closed: open.length }, actor);
-  notifyStub('kill_switch', { closed: open.length });
-  return { ok: true, closed: open.length };
-}
-
-/** Re-arm after a kill switch / halt (demo convenience). */
-export function resetRisk(actor = 'user') {
-  state.risk.killSwitch = false;
-  state.risk.halted = false;
-  state.risk.haltReason = null;
-  state.risk.agentsEnabled = true;
-  resetDailyRisk();
-  audit('risk', 'Risk controls reset / re-armed', {}, actor);
+  r.killSwitch = false;
+  if (r.haltReason === 'kill-switch') Object.assign(r, { halted: false, haltReason: null });
+  r.agentsEnabled = r.haltReason !== 'drawdown-fail';
+  persistRisk();
+  audit('risk', r.halted ? `Kill switch cleared. Still halted: ${haltText(r.haltReason)}` : 'Kill switch cleared; trading re-armed.', {}, actor);
   return { ok: true };
-}
-
-/** Mark-to-market open positions against latest prices (for the UI). */
-export function markToMarket(priceMap) {
-  for (const p of state.positions) {
-    if (p.status !== 'open') continue;
-    const px = priceMap[p.symbol];
-    if (px == null) continue;
-    p.unrealizedPnl = +(((px - p.entry) * p.qty) * (p.side === 'long' ? 1 : -1)).toFixed(2);
-    p.lastPrice = +px.toFixed(4);
-  }
 }

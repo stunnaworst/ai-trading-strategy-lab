@@ -1,9 +1,14 @@
 // =============================================================================
 //  routes/pipeline.js — Start a pipeline run, stream it via SSE, fetch results.
+//  Admin only: results contain TradingView prices licensed to the owner.
 // =============================================================================
 import { Router } from 'express';
 import { startRun, getRun } from '../services/pipeline.js';
 import { state } from '../store/store.js';
+import { TRADINGVIEW, PRIMARY_FOCUS } from '../config.js';
+import { contractSpec } from '../services/contracts.js';
+import { readiness } from '../services/dataService.js';
+import { requireAdmin } from '../services/admin.js';
 
 export const pipelineRouter = Router();
 
@@ -11,9 +16,13 @@ export const pipelineRouter = Router();
 export const pendingResearch = { current: null };
 
 /** POST /api/pipeline/run — start a run; returns { runId }. */
-pipelineRouter.post('/run', (req, res) => {
-  const symbol = String(req.body?.symbol || 'MNQ').toUpperCase();
-  const timeframe = req.body?.timeframe === 'hourly' ? 'hourly' : 'daily';
+pipelineRouter.post('/run', async (req, res) => {
+  const symbol = String(req.body?.symbol || PRIMARY_FOCUS).toUpperCase();
+  const timeframe = String(req.body?.timeframe || TRADINGVIEW.defaultTimeframe);
+  if (!contractSpec(symbol)) return res.status(400).json({ error: 'Choose NQ, MNQ, ES or MES.' });
+  if (!TRADINGVIEW.timeframes[timeframe]) return res.status(400).json({ error: 'Choose a listed timeframe.' });
+  const ready = await readiness(symbol, timeframe);
+  if (!ready.ok) return res.status(409).json(ready);
   const run = startRun({ symbol, timeframe, research: pendingResearch.current });
   res.json({ runId: run.id, symbol, timeframe });
 });
@@ -22,7 +31,7 @@ pipelineRouter.post('/run', (req, res) => {
  * GET /api/pipeline/stream/:runId — Server-Sent Events stream of pipeline
  * progress (stage status + log lines + final result).
  */
-pipelineRouter.get('/stream/:runId', (req, res) => {
+pipelineRouter.get('/stream/:runId', requireAdmin, (req, res) => {
   const run = getRun(req.params.runId);
   if (!run) return res.status(404).json({ error: 'Run not found' });
 
@@ -53,7 +62,7 @@ pipelineRouter.get('/stream/:runId', (req, res) => {
 });
 
 /** GET /api/pipeline/last — the most recent completed run result. */
-pipelineRouter.get('/last', (_req, res) => {
+pipelineRouter.get('/last', requireAdmin, (_req, res) => {
   if (!state.lastRun) return res.status(404).json({ error: 'No run yet' });
   res.json(state.lastRun);
 });

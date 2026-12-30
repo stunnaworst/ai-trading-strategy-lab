@@ -105,9 +105,7 @@ export function getEcosystemState({ since, limit = 60 } = {}) {
       blackboard: boardSnapshot(),
       recent: loadAgentMessages({ since, limit }),
       counts: { totalMessages: safe(countAgentMessages, 0), cycles },
-      honesty: 'DEMO / Phase-1 agent ecosystem. All findings are SYNTHETIC/ILLUSTRATIVE '
-        + '(no real market feed). INFORM-ONLY — agents never trade or mutate risk. '
-        + 'Not financial advice.',
+      honesty: 'Agents share what they see. They never trade or change risk. Not financial advice.',
     };
   } catch (err) {
     return {
